@@ -5,26 +5,13 @@
 *.pdb
 *.dSYM/
 
-# Node / Frontend build artifacts
-node_modules/
-dist/
-.vite/
-*.tsbuildinfo
-npm-debug.log*
-pnpm-debug.log*
-yarn-debug.log*
-
-# Tauri build & bundle outputs
-src-tauri/target/
-src-tauri/gen/schemas/
+# Packaging outputs and build residues
 *.AppImage
 *.deb
 *.rpm
 *.msi
 *.exe
 *.nsis
-
-# Arch Linux makepkg / RPM / DEB packaging residues
 packaging/arch/src/
 packaging/arch/pkg/
 packaging/arch/filerift-*/
