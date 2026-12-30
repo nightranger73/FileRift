@@ -19,3 +19,6 @@ filerift-core = { path = "../crates/filerift-core" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
