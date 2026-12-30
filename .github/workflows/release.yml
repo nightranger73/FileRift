@@ -14,31 +14,45 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install Debian/Ubuntu build dependencies
+      - name: Install Linux build and packaging dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libssl-dev \
-            libfuse2
-      - run: npm ci
-      - name: Build .deb and .AppImage
-        run: npx tauri build --bundles deb,appimage
+            libxkbcommon-dev \
+            libwayland-dev \
+            libgl1-mesa-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libfuse2 \
+            curl
+          cargo install cargo-deb --locked
+      - name: Build release binary and .deb package
+        run: |
+          cargo build --release -p filerift-ui
+          cargo deb -p filerift-ui --no-build
+      - name: Build .AppImage
+        run: |
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
+          cp target/release/filerift AppDir/usr/bin/filerift
+          cp packaging/linux/filerift.desktop AppDir/filerift.desktop
+          cp packaging/linux/filerift.desktop AppDir/usr/share/applications/filerift.desktop
+          cp assets/filerift.png AppDir/filerift.png
+          cp assets/filerift.png AppDir/usr/share/icons/hicolor/256x256/apps/filerift.png
+          printf '#!/bin/sh\nexec "$APPDIR/usr/bin/filerift" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir FileRift-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: linux-deb-appimage
           path: |
-            target/release/bundle/deb/*.deb
-            target/release/bundle/appimage/*.AppImage
+            target/debian/*.deb
+            FileRift-x86_64.AppImage
 
   build-rpm-fedora:
     runs-on: ubuntu-24.04
@@ -49,9 +63,8 @@ jobs:
       - name: Install Fedora build dependencies
         run: |
           dnf install -y \
-            rpm-build rpmdevtools gcc gcc-c++ pkgconfig nodejs npm curl \
-            webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
-            librsvg2-devel openssl-devel
+            rpm-build rpmdevtools gcc pkgconfig curl git \
+            libxkbcommon-devel wayland-devel mesa-libGL-devel libX11-devel
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
       - name: Build Fedora RPM
@@ -75,12 +88,8 @@ jobs:
         run: |
           zypper --non-interactive refresh
           zypper --non-interactive install \
-            rpm-build gcc gcc-c++ pkg-config nodejs22 npm22 curl git tar gzip \
-            webkit2gtk3-soup2-devel webkit2gtk4-devel gtk3-devel \
-            libappindicator3-devel librsvg-devel libopenssl-devel || \
-          zypper --non-interactive install \
-            rpm-build gcc gcc-c++ pkg-config nodejs npm curl git tar gzip \
-            webkit2gtk4-devel gtk3-devel librsvg-devel libopenssl-devel
+            rpm-build gcc pkg-config curl git tar gzip \
+            libxkbcommon-devel wayland-devel Mesa-libGL-devel libX11-devel
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> $GITHUB_PATH
       - name: Build openSUSE RPM
@@ -98,21 +107,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: npm ci
-      - name: Build Windows NSIS and MSI installers
-        run: npx tauri build --bundles nsis,msi
+      - name: Build Windows release binary
+        run: cargo build --release -p filerift-ui
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          makensis /DVERSION=$version packaging/windows/filerift.nsi
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-installers
+          name: windows-installer
           path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/msi/*.msi
+            packaging/windows/FileRift-*-setup.exe
 
   build-arch:
     runs-on: ubuntu-24.04
@@ -123,7 +131,7 @@ jobs:
       - name: Install Arch build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            base-devel git rust nodejs npm webkit2gtk-4.1 gtk3 librsvg openssl
+            base-devel git rust libxkbcommon wayland libglvnd libx11
           useradd -m builder
           chown -R builder:builder .
       - name: Build Arch package via PKGBUILD
