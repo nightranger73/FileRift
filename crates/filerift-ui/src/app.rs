@@ -1,0 +1,1210 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align, Color32, Context, Key, Layout, RichText, ScrollArea, Sense, Stroke, ThemePreference, Ui,
+    vec2,
+};
+use filerift_core::{
+    DirectoryListing, FileEntry, MountPoint, SortField, SortOrder, copy_entries, create_directory,
+    default_start_dir, delete_entries, list_directory, list_mounts, move_entries, rename_entry,
+};
+
+use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PaneId {
+    Left,
+    Right,
+}
+
+impl PaneId {
+    fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+struct PaneState {
+    path: PathBuf,
+    path_input: String,
+    listing: Option<DirectoryListing>,
+    cursor: usize,
+    selected: HashSet<String>,
+    sort_field: SortField,
+    sort_order: SortOrder,
+}
+
+impl PaneState {
+    fn new(start: PathBuf) -> Self {
+        let path_input = start.to_string_lossy().into_owned();
+        Self {
+            path: start,
+            path_input,
+            listing: None,
+            cursor: 0,
+            selected: HashSet::new(),
+            sort_field: SortField::Name,
+            sort_order: SortOrder::Asc,
+        }
+    }
+
+    fn reload(&mut self, show_hidden: bool, keep_selection: bool) -> Result<(), String> {
+        let listing = list_directory(&self.path, show_hidden, self.sort_field, self.sort_order)
+            .map_err(|e| e.to_string())?;
+        let new_path = PathBuf::from(&listing.path);
+        let changed = new_path != self.path;
+        self.path = new_path;
+        self.path_input = listing.path.clone();
+
+        if changed || !keep_selection {
+            self.selected.clear();
+        } else {
+            let valid: HashSet<&str> = listing.entries.iter().map(|e| e.path.as_str()).collect();
+            self.selected.retain(|p| valid.contains(p.as_str()));
+        }
+
+        if listing.entries.is_empty() {
+            self.cursor = 0;
+        } else {
+            self.cursor = self.cursor.min(listing.entries.len() - 1);
+        }
+        self.listing = Some(listing);
+        Ok(())
+    }
+
+    fn target_entries(&self) -> Vec<FileEntry> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        if !self.selected.is_empty() {
+            return listing
+                .entries
+                .iter()
+                .filter(|e| !e.is_parent && self.selected.contains(&e.path))
+                .cloned()
+                .collect();
+        }
+        listing
+            .entries
+            .get(self.cursor)
+            .filter(|e| !e.is_parent)
+            .cloned()
+            .into_iter()
+            .collect()
+    }
+}
+
+enum ModalState {
+    Copy {
+        sources: Vec<PathBuf>,
+        dest: String,
+        overwrite: bool,
+    },
+    Move {
+        sources: Vec<PathBuf>,
+        dest: String,
+        overwrite: bool,
+    },
+    Rename {
+        source: PathBuf,
+        original_name: String,
+        new_name: String,
+    },
+    MkDir {
+        parent: PathBuf,
+        name: String,
+    },
+    Delete {
+        targets: Vec<FileEntry>,
+    },
+}
+
+struct Toast {
+    message: String,
+    is_error: bool,
+    expires_at: Instant,
+}
+
+pub struct FileRiftApp {
+    active: PaneId,
+    left: PaneState,
+    right: PaneState,
+    mounts: Vec<MountPoint>,
+    show_hidden: bool,
+    quick_view: bool,
+    theme: ThemePreference,
+    modal: Option<ModalState>,
+    modal_just_opened: bool,
+    toast: Option<Toast>,
+}
+
+impl FileRiftApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.set_theme(ThemePreference::System);
+        let start = default_start_dir();
+        let mounts = list_mounts();
+        let mut left = PaneState::new(start.clone());
+        let mut right = PaneState::new(start);
+        let _ = left.reload(false, false);
+        let _ = right.reload(false, false);
+
+        Self {
+            active: PaneId::Left,
+            left,
+            right,
+            mounts,
+            show_hidden: false,
+            quick_view: false,
+            theme: ThemePreference::System,
+            modal: None,
+            modal_just_opened: false,
+            toast: None,
+        }
+    }
+
+    fn pane(&self, id: PaneId) -> &PaneState {
+        match id {
+            PaneId::Left => &self.left,
+            PaneId::Right => &self.right,
+        }
+    }
+
+    fn pane_mut(&mut self, id: PaneId) -> &mut PaneState {
+        match id {
+            PaneId::Left => &mut self.left,
+            PaneId::Right => &mut self.right,
+        }
+    }
+
+    fn set_toast(&mut self, message: impl Into<String>, is_error: bool) {
+        self.toast = Some(Toast {
+            message: message.into(),
+            is_error,
+            expires_at: Instant::now() + Duration::from_secs(3),
+        });
+    }
+
+    fn refresh_both(&mut self, keep_selection: bool) {
+        let hidden = self.show_hidden;
+        if let Err(err) = self.left.reload(hidden, keep_selection) {
+            self.set_toast(err, true);
+        }
+        if let Err(err) = self.right.reload(hidden, keep_selection) {
+            self.set_toast(err, true);
+        }
+    }
+
+    fn navigate(&mut self, id: PaneId, target: PathBuf) {
+        let hidden = self.show_hidden;
+        let pane = self.pane_mut(id);
+        let prev = pane.path.clone();
+        pane.path = target;
+        pane.cursor = 0;
+        if let Err(err) = pane.reload(hidden, false) {
+            pane.path = prev;
+            self.set_toast(err, true);
+        }
+    }
+
+    fn activate_cursor(&mut self, id: PaneId) {
+        let entry = self
+            .pane(id)
+            .listing
+            .as_ref()
+            .and_then(|l| l.entries.get(self.pane(id).cursor))
+            .cloned();
+        if let Some(entry) = entry
+            && entry.is_dir
+        {
+            self.navigate(id, PathBuf::from(entry.path));
+        }
+    }
+
+    fn open_copy_modal(&mut self) {
+        let targets = self.pane(self.active).target_entries();
+        if targets.is_empty() {
+            self.set_toast("No items selected to copy.", true);
+            return;
+        }
+        let dest = self
+            .pane(self.active.opposite())
+            .path
+            .to_string_lossy()
+            .into_owned();
+        self.modal = Some(ModalState::Copy {
+            sources: targets.into_iter().map(|e| PathBuf::from(e.path)).collect(),
+            dest,
+            overwrite: false,
+        });
+        self.modal_just_opened = true;
+    }
+
+    fn open_move_modal(&mut self) {
+        let targets = self.pane(self.active).target_entries();
+        if targets.is_empty() {
+            self.set_toast("No items selected to move.", true);
+            return;
+        }
+        let dest = self
+            .pane(self.active.opposite())
+            .path
+            .to_string_lossy()
+            .into_owned();
+        self.modal = Some(ModalState::Move {
+            sources: targets.into_iter().map(|e| PathBuf::from(e.path)).collect(),
+            dest,
+            overwrite: false,
+        });
+        self.modal_just_opened = true;
+    }
+
+    fn open_rename_modal(&mut self) {
+        let entry = self
+            .pane(self.active)
+            .listing
+            .as_ref()
+            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
+            .filter(|e| !e.is_parent)
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_toast("Select a file or folder to rename.", true);
+            return;
+        };
+        self.modal = Some(ModalState::Rename {
+            source: PathBuf::from(entry.path),
+            original_name: entry.name.clone(),
+            new_name: entry.name,
+        });
+        self.modal_just_opened = true;
+    }
+
+    fn open_mkdir_modal(&mut self) {
+        let parent = self.pane(self.active).path.clone();
+        self.modal = Some(ModalState::MkDir {
+            parent,
+            name: String::new(),
+        });
+        self.modal_just_opened = true;
+    }
+
+    fn open_delete_modal(&mut self) {
+        let targets = self.pane(self.active).target_entries();
+        if targets.is_empty() {
+            self.set_toast("No items selected to delete.", true);
+            return;
+        }
+        self.modal = Some(ModalState::Delete { targets });
+        self.modal_just_opened = true;
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &Context) {
+        if self.modal.is_some() || ctx.wants_keyboard_input() {
+            return;
+        }
+
+        let active = self.active;
+        let (
+            tab,
+            down,
+            up,
+            space,
+            ctrl_a,
+            esc,
+            enter,
+            back,
+            f3,
+            f4,
+            f5,
+            f6,
+            shift_f6,
+            f7,
+            f8,
+            ctrl_q,
+            ctrl_h,
+            ctrl_r,
+            ctrl_u,
+        ) = ctx.input(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            (
+                i.key_pressed(Key::Tab),
+                i.key_pressed(Key::ArrowDown),
+                i.key_pressed(Key::ArrowUp),
+                i.key_pressed(Key::Space) || i.key_pressed(Key::Insert),
+                ctrl && i.key_pressed(Key::A),
+                i.key_pressed(Key::Escape),
+                i.key_pressed(Key::Enter),
+                i.key_pressed(Key::Backspace),
+                i.key_pressed(Key::F3),
+                i.key_pressed(Key::F4),
+                i.key_pressed(Key::F5),
+                !i.modifiers.shift && i.key_pressed(Key::F6),
+                i.modifiers.shift && i.key_pressed(Key::F6),
+                i.key_pressed(Key::F7),
+                i.key_pressed(Key::F8) || i.key_pressed(Key::Delete),
+                ctrl && i.key_pressed(Key::Q),
+                ctrl && i.key_pressed(Key::H),
+                ctrl && i.key_pressed(Key::R),
+                ctrl && i.key_pressed(Key::U),
+            )
+        });
+
+        if tab {
+            self.active = self.active.opposite();
+        }
+        if down {
+            let pane = self.pane_mut(active);
+            if let Some(l) = &pane.listing
+                && !l.entries.is_empty()
+            {
+                pane.cursor = (pane.cursor + 1).min(l.entries.len() - 1);
+            }
+        }
+        if up {
+            let pane = self.pane_mut(active);
+            pane.cursor = pane.cursor.saturating_sub(1);
+        }
+        if space {
+            let pane = self.pane_mut(active);
+            if let Some(l) = &pane.listing
+                && let Some(entry) = l.entries.get(pane.cursor)
+            {
+                if !entry.is_parent {
+                    if pane.selected.contains(&entry.path) {
+                        pane.selected.remove(&entry.path);
+                    } else {
+                        pane.selected.insert(entry.path.clone());
+                    }
+                }
+                if !l.entries.is_empty() {
+                    pane.cursor = (pane.cursor + 1).min(l.entries.len() - 1);
+                }
+            }
+        }
+        if ctrl_a {
+            let pane = self.pane_mut(active);
+            if let Some(l) = &pane.listing {
+                for entry in &l.entries {
+                    if !entry.is_parent {
+                        pane.selected.insert(entry.path.clone());
+                    }
+                }
+            }
+        }
+        if esc {
+            self.pane_mut(active).selected.clear();
+        }
+        if enter {
+            self.activate_cursor(active);
+        }
+        if back {
+            let parent = self
+                .pane(active)
+                .listing
+                .as_ref()
+                .and_then(|l| l.parent.clone());
+            if let Some(parent) = parent {
+                self.navigate(active, PathBuf::from(parent));
+            }
+        }
+        if f3 {
+            self.set_toast("F3 Native Viewer arrives in Milestone 4.", false);
+        }
+        if f4 {
+            self.set_toast("F4 Editor arrives in Milestone 6.", false);
+        }
+        if f5 {
+            self.open_copy_modal();
+        }
+        if shift_f6 {
+            self.open_rename_modal();
+        } else if f6 {
+            self.open_move_modal();
+        }
+        if f7 {
+            self.open_mkdir_modal();
+        }
+        if f8 {
+            self.open_delete_modal();
+        }
+        if ctrl_q {
+            self.quick_view = !self.quick_view;
+        }
+        if ctrl_h {
+            self.show_hidden = !self.show_hidden;
+            self.refresh_both(true);
+        }
+        if ctrl_r {
+            let hidden = self.show_hidden;
+            if let Err(err) = self.pane_mut(active).reload(hidden, true) {
+                self.set_toast(err, true);
+            }
+        }
+        if ctrl_u {
+            let left_path = self.left.path.clone();
+            let right_path = self.right.path.clone();
+            self.navigate(PaneId::Left, right_path);
+            self.navigate(PaneId::Right, left_path);
+        }
+    }
+
+    fn render_toolbar(&mut self, ctx: &Context, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.strong("FileRift");
+            ui.separator();
+
+            if icon_button(
+                ui,
+                IconKind::Refresh,
+                "Refresh",
+                false,
+                "Refresh active pane (Ctrl+R)",
+            )
+            .clicked()
+            {
+                let hidden = self.show_hidden;
+                if let Err(err) = self.pane_mut(self.active).reload(hidden, true) {
+                    self.set_toast(err, true);
+                }
+            }
+
+            let hidden_icon = if self.show_hidden {
+                IconKind::Eye
+            } else {
+                IconKind::EyeOff
+            };
+            let hidden_label = if self.show_hidden {
+                "Hidden: On"
+            } else {
+                "Hidden: Off"
+            };
+            if icon_button(
+                ui,
+                hidden_icon,
+                hidden_label,
+                self.show_hidden,
+                "Toggle hidden files (Ctrl+H)",
+            )
+            .clicked()
+            {
+                self.show_hidden = !self.show_hidden;
+                self.refresh_both(true);
+            }
+
+            if icon_button(ui, IconKind::Swap, "Swap", false, "Swap panes (Ctrl+U)").clicked() {
+                let left_path = self.left.path.clone();
+                let right_path = self.right.path.clone();
+                self.navigate(PaneId::Left, right_path);
+                self.navigate(PaneId::Right, left_path);
+            }
+
+            if icon_button(ui, IconKind::FolderPlus, "MkDir", false, "New Folder (F7)").clicked() {
+                self.open_mkdir_modal();
+            }
+
+            if icon_button(
+                ui,
+                IconKind::QuickView,
+                "Quick View",
+                self.quick_view,
+                "Toggle Quick Preview in opposite pane (Ctrl+Q)",
+            )
+            .clicked()
+            {
+                self.quick_view = !self.quick_view;
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (theme_icon, theme_label) = match self.theme {
+                    ThemePreference::System => (IconKind::ThemeAuto, "System"),
+                    ThemePreference::Light => (IconKind::Sun, "Light"),
+                    ThemePreference::Dark => (IconKind::Moon, "Dark"),
+                };
+                if icon_button(
+                    ui,
+                    theme_icon,
+                    theme_label,
+                    false,
+                    "Switch theme: System / Light / Dark",
+                )
+                .clicked()
+                {
+                    self.theme = match self.theme {
+                        ThemePreference::System => ThemePreference::Light,
+                        ThemePreference::Light => ThemePreference::Dark,
+                        ThemePreference::Dark => ThemePreference::System,
+                    };
+                    ctx.set_theme(self.theme);
+                }
+            });
+        });
+    }
+
+    fn render_pane(&mut self, ui: &mut Ui, id: PaneId) {
+        let is_active = self.active == id;
+        let visuals = ui.visuals().clone();
+        let border_stroke = if is_active {
+            Stroke::new(1.5_f32, visuals.selection.stroke.color)
+        } else {
+            visuals.widgets.noninteractive.bg_stroke
+        };
+
+        let frame = egui::Frame::new()
+            .fill(visuals.extreme_bg_color)
+            .stroke(border_stroke)
+            .corner_radius(4.0)
+            .inner_margin(6.0);
+
+        frame.show(ui, |ui| {
+            ui.set_min_height(ui.available_height());
+
+            if self.quick_view && id == self.active.opposite() {
+                self.render_quick_view(ui);
+                return;
+            }
+
+            // 1. Mount bar
+            let mut jump_to: Option<PathBuf> = None;
+            ui.horizontal_wrapped(|ui| {
+                let current_str = self.pane(id).path.to_string_lossy().into_owned();
+                for mount in &self.mounts {
+                    let icon = if mount.label == "Home" {
+                        IconKind::Home
+                    } else {
+                        IconKind::Drive
+                    };
+                    let is_current = current_str == mount.path
+                        || (mount.path != "/"
+                            && current_str.starts_with(&format!("{}/", mount.path)));
+                    if icon_button(ui, icon, &mount.label, is_current, &mount.path).clicked() {
+                        jump_to = Some(PathBuf::from(&mount.path));
+                    }
+                }
+            });
+            if let Some(target) = jump_to {
+                self.active = id;
+                self.navigate(id, target);
+            }
+
+            ui.add_space(3.0);
+
+            // 2. Path input
+            let mut navigate_input: Option<PathBuf> = None;
+            let mut path_focused = false;
+            {
+                let pane = self.pane_mut(id);
+                let resp = ui.add_sized(
+                    [ui.available_width(), 24.0],
+                    egui::TextEdit::singleline(&mut pane.path_input)
+                        .font(egui::TextStyle::Monospace),
+                );
+                if resp.gained_focus() {
+                    path_focused = true;
+                }
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    navigate_input = Some(PathBuf::from(pane.path_input.trim()));
+                }
+            }
+            if path_focused {
+                self.active = id;
+            }
+            if let Some(target) = navigate_input {
+                self.active = id;
+                self.navigate(id, target);
+            }
+
+            ui.add_space(4.0);
+
+            // 3. Column headers
+            let avail_w = ui.available_width();
+            let ext_w = 56.0;
+            let size_w = 78.0;
+            let date_w = 112.0;
+            let name_w = (avail_w - ext_w - size_w - date_w - 24.0).max(120.0);
+
+            let mut sort_clicked: Option<SortField> = None;
+            ui.horizontal(|ui| {
+                let sf = self.pane(id).sort_field;
+                let so = self.pane(id).sort_order;
+                let arrow = match so {
+                    SortOrder::Asc => " ▲",
+                    SortOrder::Desc => " ▼",
+                };
+                let mut header_btn = |label: &str, field: SortField, width: f32| {
+                    let text = if sf == field {
+                        format!("{label}{arrow}")
+                    } else {
+                        label.to_string()
+                    };
+                    if ui
+                        .add_sized(
+                            [width, 20.0],
+                            egui::Button::new(RichText::new(text).strong().small()).frame(false),
+                        )
+                        .clicked()
+                    {
+                        sort_clicked = Some(field);
+                    }
+                };
+                header_btn("Name", SortField::Name, name_w);
+                header_btn("Ext", SortField::Extension, ext_w);
+                header_btn("Size", SortField::Size, size_w);
+                header_btn("Modified", SortField::Modified, date_w);
+            });
+            ui.separator();
+
+            if let Some(field) = sort_clicked {
+                let hidden = self.show_hidden;
+                let pane = self.pane_mut(id);
+                if pane.sort_field == field {
+                    pane.sort_order = match pane.sort_order {
+                        SortOrder::Asc => SortOrder::Desc,
+                        SortOrder::Desc => SortOrder::Asc,
+                    };
+                } else {
+                    pane.sort_field = field;
+                    pane.sort_order = SortOrder::Asc;
+                }
+                if let Err(err) = pane.reload(hidden, true) {
+                    self.set_toast(err, true);
+                }
+            }
+
+            // 4. File rows
+            let status_height = 24.0;
+            let list_height = (ui.available_height() - status_height).max(80.0);
+            let mut clicked_row: Option<(usize, bool, bool)> = None;
+
+            ScrollArea::vertical()
+                .id_salt(("pane_scroll", id as u8))
+                .max_height(list_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let Some(listing) = &self.pane(id).listing else {
+                        ui.label("Loading...");
+                        return;
+                    };
+                    let cursor = self.pane(id).cursor;
+                    let selected = &self.pane(id).selected;
+                    let is_dark = ui.visuals().dark_mode;
+                    let selected_bg = if is_dark {
+                        Color32::from_rgba_unmultiplied(251, 191, 36, 36)
+                    } else {
+                        Color32::from_rgba_unmultiplied(217, 119, 6, 38)
+                    };
+                    let selected_fg = if is_dark {
+                        Color32::from_rgb(253, 230, 138)
+                    } else {
+                        Color32::from_rgb(146, 64, 14)
+                    };
+
+                    for (idx, entry) in listing.entries.iter().enumerate() {
+                        let is_cursor = idx == cursor;
+                        let is_selected = selected.contains(&entry.path);
+                        let row_h = 22.0;
+
+                        let (row_rect, row_resp) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+
+                        if is_cursor {
+                            ui.painter()
+                                .rect_filled(row_rect, 2.0, ui.visuals().selection.bg_fill);
+                        } else if is_selected {
+                            ui.painter().rect_filled(row_rect, 2.0, selected_bg);
+                        } else if idx % 2 == 1 {
+                            ui.painter()
+                                .rect_filled(row_rect, 0.0, ui.visuals().faint_bg_color);
+                        }
+
+                        let fg = if is_selected {
+                            selected_fg
+                        } else if is_cursor {
+                            ui.visuals().strong_text_color()
+                        } else {
+                            ui.visuals().text_color()
+                        };
+                        let muted = if is_selected {
+                            selected_fg
+                        } else {
+                            ui.visuals().weak_text_color()
+                        };
+
+                        let mut row_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(row_rect)
+                                .layout(Layout::left_to_right(Align::Center)),
+                        );
+                        row_ui.add_space(4.0);
+                        draw_icon(
+                            &mut row_ui,
+                            IconKind::for_file(entry.kind, entry.is_parent, entry.is_symlink),
+                            14.0,
+                            fg,
+                        );
+                        row_ui.add_space(4.0);
+
+                        let mut name_text = RichText::new(&entry.name).color(fg);
+                        if entry.is_dir {
+                            name_text = name_text.strong();
+                        }
+                        row_ui.add_sized(
+                            [name_w - 22.0, row_h],
+                            egui::Label::new(name_text).truncate().selectable(false),
+                        );
+
+                        row_ui.add_sized(
+                            [ext_w, row_h],
+                            egui::Label::new(
+                                RichText::new(entry.extension.as_deref().unwrap_or(""))
+                                    .color(muted),
+                            )
+                            .truncate()
+                            .selectable(false),
+                        );
+
+                        let size_str = if entry.is_dir {
+                            "<DIR>".to_string()
+                        } else {
+                            format_bytes(entry.size)
+                        };
+                        row_ui.add_sized(
+                            [size_w, row_h],
+                            egui::Label::new(RichText::new(size_str).monospace().color(fg))
+                                .truncate()
+                                .selectable(false),
+                        );
+
+                        row_ui.add_sized(
+                            [date_w, row_h],
+                            egui::Label::new(
+                                RichText::new(entry.modified_iso.as_deref().unwrap_or(""))
+                                    .monospace()
+                                    .color(muted),
+                            )
+                            .truncate()
+                            .selectable(false),
+                        );
+
+                        if row_resp.double_clicked() {
+                            clicked_row = Some((idx, true, false));
+                        } else if row_resp.clicked() {
+                            let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+                            clicked_row = Some((idx, false, ctrl));
+                        }
+                    }
+                });
+
+            if let Some((idx, is_double, ctrl)) = clicked_row {
+                self.active = id;
+                self.pane_mut(id).cursor = idx;
+                if ctrl {
+                    let path_opt = self
+                        .pane(id)
+                        .listing
+                        .as_ref()
+                        .and_then(|l| l.entries.get(idx))
+                        .filter(|e| !e.is_parent)
+                        .map(|e| e.path.clone());
+                    if let Some(p) = path_opt {
+                        let sel = &mut self.pane_mut(id).selected;
+                        if sel.contains(&p) {
+                            sel.remove(&p);
+                        } else {
+                            sel.insert(p);
+                        }
+                    }
+                }
+                if is_double {
+                    self.activate_cursor(id);
+                }
+            }
+
+            // 5. Status bar
+            ui.separator();
+            ui.horizontal(|ui| {
+                if let Some(l) = &self.pane(id).listing {
+                    ui.small(format!(
+                        "{} dirs, {} files ({})",
+                        l.total_dirs,
+                        l.total_files,
+                        format_bytes(l.total_bytes)
+                    ));
+                    let sel_count = self.pane(id).selected.len();
+                    if sel_count > 0 {
+                        let sel_bytes: u64 = l
+                            .entries
+                            .iter()
+                            .filter(|e| self.pane(id).selected.contains(&e.path))
+                            .map(|e| e.size)
+                            .sum();
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.small(
+                                RichText::new(format!(
+                                    "{sel_count} selected ({})",
+                                    format_bytes(sel_bytes)
+                                ))
+                                .strong(),
+                            );
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    fn render_quick_view(&self, ui: &mut Ui) {
+        let active_pane = self.pane(self.active);
+        let entry = active_pane
+            .listing
+            .as_ref()
+            .and_then(|l| l.entries.get(active_pane.cursor));
+
+        ui.heading("Quick Preview (Ctrl+Q)");
+        ui.separator();
+        if let Some(entry) = entry {
+            ui.horizontal(|ui| {
+                draw_icon(
+                    ui,
+                    IconKind::for_file(entry.kind, entry.is_parent, entry.is_symlink),
+                    18.0,
+                    ui.visuals().strong_text_color(),
+                );
+                ui.strong(&entry.name);
+            });
+            ui.monospace(format!(
+                "Kind: {:?}  |  Size: {}",
+                entry.kind,
+                if entry.is_dir {
+                    "<DIR>".to_string()
+                } else {
+                    format_bytes(entry.size)
+                }
+            ));
+            ui.add_space(8.0);
+            ui.label(
+                "Native Quick Preview renderers (TXT, MD, HTML, PDF, Images, Video, Office/OpenDocument) will plug in here in Milestones 4–5.",
+            );
+        } else {
+            ui.label("No item selected.");
+        }
+    }
+
+    fn render_fn_bar(&mut self, ui: &mut Ui) {
+        ui.columns(7, |cols| {
+            if icon_button(
+                &mut cols[0],
+                IconKind::View,
+                "F3 View",
+                false,
+                "Open Viewer (F3)",
+            )
+            .clicked()
+            {
+                self.set_toast("F3 Native Viewer arrives in Milestone 4.", false);
+            }
+            if icon_button(
+                &mut cols[1],
+                IconKind::Edit,
+                "F4 Edit",
+                false,
+                "Open Editor (F4)",
+            )
+            .clicked()
+            {
+                self.set_toast("F4 Editor arrives in Milestone 6.", false);
+            }
+            if icon_button(
+                &mut cols[2],
+                IconKind::Copy,
+                "F5 Copy",
+                false,
+                "Copy to opposite pane (F5)",
+            )
+            .clicked()
+            {
+                self.open_copy_modal();
+            }
+            if icon_button(
+                &mut cols[3],
+                IconKind::Move,
+                "F6 Move",
+                false,
+                "Move (F6) / Rename (Shift+F6)",
+            )
+            .clicked()
+            {
+                self.open_move_modal();
+            }
+            if icon_button(
+                &mut cols[4],
+                IconKind::FolderPlus,
+                "F7 MkDir",
+                false,
+                "Create directory (F7)",
+            )
+            .clicked()
+            {
+                self.open_mkdir_modal();
+            }
+            if icon_button(
+                &mut cols[5],
+                IconKind::Trash,
+                "F8 Delete",
+                false,
+                "Delete selected (F8)",
+            )
+            .clicked()
+            {
+                self.open_delete_modal();
+            }
+            if icon_button(
+                &mut cols[6],
+                IconKind::QuickView,
+                "Ctrl+Q View",
+                self.quick_view,
+                "Quick Preview (Ctrl+Q)",
+            )
+            .clicked()
+            {
+                self.quick_view = !self.quick_view;
+            }
+        });
+    }
+
+    fn render_modal(&mut self, ctx: &Context) {
+        let Some(mut modal) = self.modal.take() else {
+            return;
+        };
+
+        let mut close = false;
+        let mut confirm = false;
+
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            close = true;
+        }
+        if !self.modal_just_opened && ctx.input(|i| i.key_pressed(Key::Enter)) {
+            confirm = true;
+        }
+
+        let title = match &modal {
+            ModalState::Copy { sources, .. } => format!("Copy {} item(s)", sources.len()),
+            ModalState::Move { sources, .. } => format!("Move {} item(s)", sources.len()),
+            ModalState::Rename { .. } => "Rename".to_string(),
+            ModalState::MkDir { .. } => "Create Directory (F7)".to_string(),
+            ModalState::Delete { targets } => format!("Delete {} item(s)?", targets.len()),
+        };
+
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([420.0, 140.0])
+            .show(ctx, |ui| {
+                match &mut modal {
+                    ModalState::Copy {
+                        dest, overwrite, ..
+                    } => {
+                        ui.label("Copy to destination directory:");
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::TextEdit::singleline(dest).font(egui::TextStyle::Monospace),
+                        );
+                        if self.modal_just_opened {
+                            resp.request_focus();
+                        }
+                        ui.checkbox(overwrite, "Overwrite existing files");
+                    }
+                    ModalState::Move {
+                        dest, overwrite, ..
+                    } => {
+                        ui.label("Move to destination directory:");
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::TextEdit::singleline(dest).font(egui::TextStyle::Monospace),
+                        );
+                        if self.modal_just_opened {
+                            resp.request_focus();
+                        }
+                        ui.checkbox(overwrite, "Overwrite existing files");
+                    }
+                    ModalState::Rename {
+                        original_name,
+                        new_name,
+                        ..
+                    } => {
+                        ui.label(format!("New name for \"{original_name}\":"));
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::TextEdit::singleline(new_name).font(egui::TextStyle::Monospace),
+                        );
+                        if self.modal_just_opened {
+                            resp.request_focus();
+                        }
+                    }
+                    ModalState::MkDir { parent, name } => {
+                        ui.label(format!("Create folder inside {}:", parent.display()));
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::TextEdit::singleline(name)
+                                .hint_text("new-folder")
+                                .font(egui::TextStyle::Monospace),
+                        );
+                        if self.modal_just_opened {
+                            resp.request_focus();
+                        }
+                    }
+                    ModalState::Delete { targets } => {
+                        ui.label("Permanently delete the following item(s):");
+                        ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                            for t in targets.iter().take(15) {
+                                ui.monospace(&t.name);
+                            }
+                            if targets.len() > 15 {
+                                ui.small(format!("...and {} more", targets.len() - 15));
+                            }
+                        });
+                    }
+                }
+
+                ui.add_space(10.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Confirm (Enter)").clicked() {
+                        confirm = true;
+                    }
+                    if ui.button("Cancel (Esc)").clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        self.modal_just_opened = false;
+
+        if confirm {
+            match modal {
+                ModalState::Copy {
+                    sources,
+                    dest,
+                    overwrite,
+                } => match copy_entries(&sources, &PathBuf::from(dest.trim()), overwrite) {
+                    Ok(res) => {
+                        self.pane_mut(self.active).selected.clear();
+                        self.refresh_both(true);
+                        self.set_toast(
+                            format!(
+                                "Copied {} item(s) ({})",
+                                res.processed,
+                                format_bytes(res.bytes)
+                            ),
+                            false,
+                        );
+                    }
+                    Err(e) => self.set_toast(e.to_string(), true),
+                },
+                ModalState::Move {
+                    sources,
+                    dest,
+                    overwrite,
+                } => match move_entries(&sources, &PathBuf::from(dest.trim()), overwrite) {
+                    Ok(res) => {
+                        self.pane_mut(self.active).selected.clear();
+                        self.refresh_both(true);
+                        self.set_toast(format!("Moved {} item(s)", res.processed), false);
+                    }
+                    Err(e) => self.set_toast(e.to_string(), true),
+                },
+                ModalState::Rename {
+                    source,
+                    original_name,
+                    new_name,
+                } => {
+                    let trimmed = new_name.trim();
+                    if !trimmed.is_empty() && trimmed != original_name {
+                        match rename_entry(&source, trimmed) {
+                            Ok(_) => {
+                                self.refresh_both(true);
+                                self.set_toast(format!("Renamed to {trimmed}"), false);
+                            }
+                            Err(e) => self.set_toast(e.to_string(), true),
+                        }
+                    }
+                }
+                ModalState::MkDir { parent, name } => {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        match create_directory(&parent, trimmed) {
+                            Ok(_) => {
+                                self.refresh_both(true);
+                                self.set_toast(format!("Created directory \"{trimmed}\""), false);
+                            }
+                            Err(e) => self.set_toast(e.to_string(), true),
+                        }
+                    }
+                }
+                ModalState::Delete { targets } => {
+                    let paths: Vec<PathBuf> =
+                        targets.into_iter().map(|t| PathBuf::from(t.path)).collect();
+                    match delete_entries(&paths) {
+                        Ok(res) => {
+                            self.pane_mut(self.active).selected.clear();
+                            self.refresh_both(true);
+                            self.set_toast(format!("Deleted {} item(s)", res.processed), false);
+                        }
+                        Err(e) => self.set_toast(e.to_string(), true),
+                    }
+                }
+            }
+        } else if !close {
+            self.modal = Some(modal);
+        }
+    }
+}
+
+impl eframe::App for FileRiftApp {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.handle_shortcuts(ctx);
+
+        if let Some(toast) = &self.toast
+            && Instant::now() >= toast.expires_at
+        {
+            self.toast = None;
+        }
+
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            self.render_toolbar(ctx, ui);
+        });
+
+        egui::TopBottomPanel::bottom("fn_bar").show(ctx, |ui| {
+            ui.add_space(2.0);
+            self.render_fn_bar(ui);
+            ui.add_space(2.0);
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.columns(2, |cols| {
+                self.render_pane(&mut cols[0], PaneId::Left);
+                self.render_pane(&mut cols[1], PaneId::Right);
+            });
+        });
+
+        self.render_modal(ctx);
+
+        if let Some(toast) = &self.toast {
+            let color = if toast.is_error {
+                ctx.style().visuals.error_fg_color
+            } else {
+                ctx.style().visuals.strong_text_color()
+            };
+            egui::Area::new("toast".into())
+                .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -40.0])
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.label(RichText::new(&toast.message).color(color));
+                    });
+                });
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+}
