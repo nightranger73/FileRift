@@ -7,10 +7,16 @@ use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use crate::archive::{read_archive_entry_bytes, split_archive_path};
 use crate::detect::detect_from_bytes_and_ext;
 use crate::error::{CoreError, CoreResult};
+use crate::media::{PdfPreview, VideoPreview, load_pdf_preview, load_video_preview};
 use crate::model::FileKind;
+use crate::office::{
+    SheetData, load_docx_blocks, load_legacy_doc_blocks, load_odt_blocks,
+    load_spreadsheet_from_bytes,
+};
 
 const MAX_TEXT_BYTES: usize = 1024 * 1024; // 1 MB
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024; // 32 MB
+const MAX_OFFICE_BYTES: usize = 32 * 1024 * 1024; // 32 MB
 const MAX_HEX_BYTES: usize = 64 * 1024; // 64 KB
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +70,12 @@ pub enum PreviewContent {
         blocks: Vec<DocBlock>,
         raw_source: String,
     },
+    Spreadsheet {
+        sheets: Vec<SheetData>,
+    },
     Image(ImagePreview),
+    Pdf(PdfPreview),
+    Video(VideoPreview),
     HexDump {
         dump: String,
         total_bytes: u64,
@@ -97,6 +108,7 @@ pub fn load_preview(path_str: &str) -> CoreResult<PreviewData> {
                 .map(|s| s.to_ascii_lowercase());
             let max_len = match ext.as_deref() {
                 Some("png" | "jpg" | "jpeg" | "gif" | "webp") => MAX_IMAGE_BYTES,
+                Some("doc" | "docx" | "odt" | "xls" | "xlsx" | "ods" | "csv") => MAX_OFFICE_BYTES,
                 _ => MAX_TEXT_BYTES,
             };
             let (data, size) = read_archive_entry_bytes(&archive_path, &internal_path, max_len)?;
@@ -139,7 +151,9 @@ pub fn load_preview(path_str: &str) -> CoreResult<PreviewData> {
 
             let max_len = match kind_hint {
                 FileKind::Image => MAX_IMAGE_BYTES,
+                FileKind::Document | FileKind::Spreadsheet => MAX_OFFICE_BYTES,
                 FileKind::Text | FileKind::Markdown | FileKind::Html => MAX_TEXT_BYTES,
+                FileKind::Pdf | FileKind::Video => 512,
                 _ => MAX_HEX_BYTES,
             };
 
@@ -182,12 +196,60 @@ pub fn load_preview(path_str: &str) -> CoreResult<PreviewData> {
                 truncated: total_size > bytes.len() as u64,
             }
         }
-        FileKind::Pdf | FileKind::Document | FileKind::Spreadsheet | FileKind::Video => {
-            PreviewContent::Unsupported {
-                message: format!(
-                    "Native {:?} renderer arrives in Milestone 5.\nFile: {} ({} bytes)",
-                    kind, file_name, total_size
-                ),
+        FileKind::Document => {
+            let host_path = if split_archive_path(path_str).is_some() {
+                None
+            } else {
+                Some(Path::new(path_str))
+            };
+            let blocks_res = match ext.as_deref() {
+                Some("docx") => load_docx_blocks(&bytes),
+                Some("odt") => load_odt_blocks(&bytes),
+                _ => load_legacy_doc_blocks(host_path, &bytes),
+            };
+            match blocks_res {
+                Ok(blocks) => PreviewContent::Document {
+                    title: Some(file_name.clone()),
+                    blocks,
+                    raw_source: String::new(),
+                },
+                Err(e) => PreviewContent::Unsupported {
+                    message: format!("Could not render document: {e}"),
+                },
+            }
+        }
+        FileKind::Spreadsheet => match load_spreadsheet_from_bytes(&bytes, ext.as_deref()) {
+            Ok(sheets) => PreviewContent::Spreadsheet { sheets },
+            Err(e) => PreviewContent::Unsupported {
+                message: format!("Could not render spreadsheet: {e}"),
+            },
+        },
+        FileKind::Pdf => {
+            if split_archive_path(path_str).is_some() {
+                PreviewContent::Unsupported {
+                    message: "Extract PDF from archive with F5 to view rendered pages.".to_string(),
+                }
+            } else {
+                match load_pdf_preview(Path::new(path_str), 1) {
+                    Ok(pdf) => PreviewContent::Pdf(pdf),
+                    Err(e) => PreviewContent::Unsupported {
+                        message: format!("Could not render PDF: {e}"),
+                    },
+                }
+            }
+        }
+        FileKind::Video => {
+            if split_archive_path(path_str).is_some() {
+                PreviewContent::Unsupported {
+                    message: "Extract video from archive with F5 to preview frames.".to_string(),
+                }
+            } else {
+                match load_video_preview(Path::new(path_str), 1.0) {
+                    Ok(video) => PreviewContent::Video(video),
+                    Err(e) => PreviewContent::Unsupported {
+                        message: format!("Could not preview video: {e}"),
+                    },
+                }
             }
         }
         FileKind::Archive => PreviewContent::Unsupported {
