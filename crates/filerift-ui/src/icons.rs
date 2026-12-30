@@ -34,6 +34,7 @@ pub enum IconKind {
     Copy,
     Move,
     Trash,
+    Settings,
 }
 
 impl IconKind {
@@ -398,6 +399,14 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Color3
             line((2.8, 4.4), (13.2, 4.4));
             poly(&[(6.0, 4.4), (6.0, 2.6), (10.0, 2.6), (10.0, 4.4)]);
             poly(&[(4.2, 4.4), (4.8, 13.4), (11.2, 13.4), (11.8, 4.4)]);
+        }
+        IconKind::Settings => {
+            painter.circle_stroke(p(rect, 8.0, 8.0), rect.width() * 0.16, stroke);
+            painter.circle_stroke(p(rect, 8.0, 8.0), rect.width() * 0.34, stroke);
+            line((8.0, 1.8), (8.0, 3.2));
+            line((8.0, 12.8), (8.0, 14.2));
+            line((1.8, 8.0), (3.2, 8.0));
+            line((12.8, 8.0), (14.2, 8.0));
         }
     }
 }
