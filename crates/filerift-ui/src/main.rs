@@ -2,6 +2,7 @@
 
 mod app;
 mod icons;
+mod theme;
 
 use app::FileRiftApp;
 
