@@ -1,5 +1,5 @@
 Name:           filerift
-Version:        %{?version}%{!?version:0.1.0}
+Version:        %{?version}%{!?version:0.1.1}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -47,5 +47,9 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Wed Dec 30 2026 nightranger73 - 0.1.1-1
+- Add native multi-format archive VFS browsing, extraction, and packing
+- Add Linux Qt6 system color palette integration (qt6ct, kdeglobals, Kvantum)
+
 * Wed Dec 30 2026 nightranger73 - 0.1.0-1
 - Pure-Rust egui/eframe dual-pane file manager build
