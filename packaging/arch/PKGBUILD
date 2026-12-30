@@ -1,0 +1,40 @@
+# Maintainer: nightranger73 <https://github.com/nightranger73/FileRift>
+pkgname=filerift
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Dual-pane file manager in Rust inspired by Double Commander"
+arch=('x86_64' 'aarch64')
+url="https://github.com/nightranger73/FileRift"
+license=('GPL-3.0-or-later')
+depends=('webkit2gtk-4.1' 'gtk3' 'librsvg' 'openssl')
+makedepends=('cargo' 'nodejs' 'npm' 'git')
+optdepends=(
+  'ffmpeg: extended video format decoding in Viewer/Quick Preview'
+)
+source=("${pkgname}-${pkgver}::git+file://${PWD}/../..")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  npm ci
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')" || cargo fetch
+}
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  npm run build
+  cargo build --release -p filerift
+}
+
+check() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  cargo test --workspace
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  install -Dm755 "target/release/filerift" "${pkgdir}/usr/bin/filerift"
+  install -Dm644 "packaging/linux/filerift.desktop" "${pkgdir}/usr/share/applications/filerift.desktop"
+  install -Dm644 "src-tauri/icons/icon.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/filerift.png"
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
