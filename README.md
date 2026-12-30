@@ -2,13 +2,13 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.2.0`)
+## Current Features (`v0.2.1`)
 
 - **Dual-pane keyboard-first UI with multi-tabs**: independent sortable panes (Name, Ext, Size, Modified), multiple tabs per pane (`Ctrl+T` / `Ctrl+W` / `Ctrl+PgDn`), menu bar (`File`, `View`, `Tabs`, `Settings`, `Help`), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Persistent Preferences (`Ctrl+,`)**: customize panel colors (or sync from active Qt6/system theme), UI/monospace font sizes, file list font family, and icon size (`12–26 px`), saved automatically to `~/.config/filerift/settings.json`.
 - **Flat monochromatic vector icons**: crisp `egui::Painter` icons for toolbar actions and file types that automatically adapt to your active theme.
 - **Native system & Linux Qt6 theme integration**: automatically reads your active Qt6 color scheme (`qt6ct`, `kdeglobals`, `Kvantum`) with automatic light/dark detection, plus a manual `System` / `Light` / `Dark` switcher.
-- **Full file operations & multi-selection**: `Space`/`Insert`/`Ctrl+Click`/`Ctrl+A` multi-selection, `F5` Copy, `F6` Move, `Shift+F6` Rename, `F7` MkDir, `F8`/`Delete` Delete.
+- **Full file operations, right-click menu & system Trash**: `Space`/`Insert`/`Ctrl+Click`/`Ctrl+A` multi-selection, right-click context menu (Open, Open with System App, Copy Full Path, View/Edit/Pack/Trash/Delete), `Shift+F4` New File (opens immediately in Editor), `F5` Copy, `F6` Move, `Shift+F6` Rename, `F7` MkDir, `F8` Move to system Trash (FreeDesktop Trash Spec / Windows Recycle Bin), `Shift+F8` Permanent Delete.
 - **Magic-byte + extension file detection**: identifies PDF, images (`PNG`, `JPEG`, `GIF`, `WebP`), video, archives, Office/OpenDocument (`DOC`, `DOCX`, `XLS`, `XLSX`, `ODT`, `ODS`), HTML, Markdown, and plain text.
 - **Native multi-format Archive VFS**:
   - Browse inside `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` (native Rust), and `.rar` (via system `7z`/`unrar`/`bsdtar` fallback) like regular directories (`Enter` to enter, `Backspace` / `..` to exit).
@@ -37,17 +37,17 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 |---|---|
 | `Tab` | Switch active pane |
 | `ArrowUp` / `ArrowDown` | Move cursor |
-| `Enter` / Double-click | Open directory or enter archive VFS |
+| `Enter` / Double-click | Open directory, enter archive VFS, or open file with system app |
 | `Backspace` | Go to parent directory / exit archive |
 | `Space` / `Insert` | Toggle selection on current item |
 | `Ctrl+A` / `Esc` | Select all / Clear selection |
 | `F3` | Open Native Viewer (`TXT`, `MD`, `HTML`, `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, images, video, hex) |
-| `F4` | Open Built-in Editor (syntax highlighting, `Ctrl+F` Find/Replace, `Ctrl+S` Save) |
+| `F4` / `Shift+F4` | Open Built-in Editor / Create new file & open in Editor |
 | `F5` | Copy to opposite pane (or Extract when inside an archive) |
 | `Alt+F5` | Pack selected items to `.zip`, `.tar.gz`, or `.7z` |
 | `F6` / `Shift+F6` | Move to opposite pane / Rename in place |
 | `F7` | Create new directory |
-| `F8` / `Delete` | Delete selected item(s) |
+| `F8` / `Shift+F8` | Move selected item(s) to system Trash / Delete permanently |
 | `Ctrl+Q` | Toggle Quick Preview in opposite pane |
 | `Ctrl+H` | Toggle hidden files |
 | `Ctrl+R` | Refresh active pane |
@@ -68,7 +68,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - [x] **Milestone 5**: Native `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, and Video preview/playback
 - [x] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
 - [x] **Milestone 7**: Multi-tabs, menu bar, Preferences, Quick Filter (`/`), history (`Alt+Left`/`Right`), Directory Hotlist (`Ctrl+D`), and session restore
-- [ ] **Milestone 8**: Right-click context menu, open with system app, `Shift+F4` new file, Trash (`F8`) vs permanent delete (`Shift+F8`)
+- [x] **Milestone 8**: Right-click context menu, open with system app, `Shift+F4` new file, Trash (`F8`) vs permanent delete (`Shift+F8`)
 - [ ] **Milestone 9**: Advanced recursive file search (`Alt+F7` with glob/regex and content grep)
 - [ ] **Milestone 10**: Multi-Rename Tool (`Ctrl+M`) and Compare Directories (`Shift+F2`)
 - [ ] **Milestone 11**: File properties & permissions (`Alt+Enter`), folder size calculation, SHA256/MD5 checksums, Command Line bar & Open Terminal (`F9`)
