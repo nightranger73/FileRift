@@ -10,9 +10,9 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - **Full file operations & multi-selection**: `Space`/`Insert`/`Ctrl+Click`/`Ctrl+A` multi-selection, `F5` Copy, `F6` Move, `Shift+F6` Rename, `F7` MkDir, `F8`/`Delete` Delete.
 - **Magic-byte + extension file detection**: identifies PDF, images (`PNG`, `JPEG`, `GIF`, `WebP`), video, archives, Office/OpenDocument (`DOC`, `DOCX`, `XLS`, `XLSX`, `ODT`, `ODS`), HTML, Markdown, and plain text.
 - **Native multi-format Archive VFS**:
-  - Browse inside `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, and `.7z` archives like regular directories (`Enter` to enter, `Backspace` / `..` to exit).
+  - Browse inside `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` (native Rust), and `.rar` (via system `7z`/`unrar`/`bsdtar` fallback) like regular directories (`Enter` to enter, `Backspace` / `..` to exit).
   - Extract selected items or full archives to the opposite pane with `F5`.
-  - Pack selected files/folders into `.zip` or `.tar.gz` with `Alt+F5` (or the `Pack` toolbar button).
+  - Pack selected files/folders into `.zip`, `.tar.gz`, or `.7z` with `Alt+F5` (or the `Pack` toolbar button).
 - **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
 
 ## Keyboard Shortcuts
@@ -28,7 +28,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `F3` | Open Native Viewer *(Milestone 4–5)* |
 | `F4` | Open Built-in Editor *(Milestone 6)* |
 | `F5` | Copy to opposite pane (or Extract when inside an archive) |
-| `Alt+F5` | Pack selected items to `.zip` or `.tar.gz` |
+| `Alt+F5` | Pack selected items to `.zip`, `.tar.gz`, or `.7z` |
 | `F6` / `Shift+F6` | Move to opposite pane / Rename in place |
 | `F7` | Create new directory |
 | `F8` / `Delete` | Delete selected item(s) |
