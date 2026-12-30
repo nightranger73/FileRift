@@ -622,7 +622,7 @@ impl FileRiftApp {
                 IconKind::Archive,
                 "Pack",
                 false,
-                "Create .zip or .tar.gz archive (Alt+F5)",
+                "Create .zip, .tar.gz, or .7z archive (Alt+F5)",
             )
             .clicked()
             {
@@ -1183,6 +1183,7 @@ impl FileRiftApp {
                             ui.label("Format:");
                             ui.radio_value(format, PackFormat::Zip, ".zip");
                             ui.radio_value(format, PackFormat::TarGz, ".tar.gz");
+                            ui.radio_value(format, PackFormat::SevenZ, ".7z");
                         });
                     }
                     ModalState::Move {
