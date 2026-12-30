@@ -3,6 +3,7 @@
 mod app;
 mod editor;
 mod icons;
+mod search_ui;
 mod settings;
 mod theme;
 mod viewer;
