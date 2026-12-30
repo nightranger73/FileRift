@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod detect;
 pub mod error;
 pub mod fs;
@@ -5,6 +6,10 @@ pub mod model;
 pub mod mounts;
 pub mod ops;
 
+pub use archive::{
+    ArchiveFormat, PackFormat, create_archive, detect_archive_format, extract_archive_entries,
+    format_archive_path, is_supported_archive, list_archive_directory, split_archive_path,
+};
 pub use detect::detect_file_kind;
 pub use error::{CoreError, CoreResult};
 pub use fs::{default_start_dir, list_directory};
