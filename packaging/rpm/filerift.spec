@@ -1,5 +1,5 @@
 Name:           filerift
-Version:        %{?version}%{!?version:0.1.2}
+Version:        %{?version}%{!?version:0.1.3}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -47,6 +47,9 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Wed Dec 30 2026 nightranger73 - 0.1.3-1
+- Add native F3 Viewer and Ctrl+Q Quick Preview with print-ready TXT, MD, HTML, and image rendering
+
 * Wed Dec 30 2026 nightranger73 - 0.1.2-1
 - Add native .7z archive creation and .rar VFS browsing/extraction fallback
 
