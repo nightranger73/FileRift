@@ -7,8 +7,10 @@ use egui::{
     vec2,
 };
 use filerift_core::{
-    DirectoryListing, FileEntry, MountPoint, SortField, SortOrder, copy_entries, create_directory,
-    default_start_dir, delete_entries, list_directory, list_mounts, move_entries, rename_entry,
+    DirectoryListing, FileEntry, MountPoint, PackFormat, SortField, SortOrder, copy_entries,
+    create_archive, create_directory, default_start_dir, delete_entries, extract_archive_entries,
+    format_archive_path, is_supported_archive, list_archive_directory, list_directory, list_mounts,
+    move_entries, rename_entry, split_archive_path,
 };
 
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
@@ -30,7 +32,7 @@ impl PaneId {
 }
 
 struct PaneState {
-    path: PathBuf,
+    path: String,
     path_input: String,
     listing: Option<DirectoryListing>,
     cursor: usize,
@@ -41,10 +43,10 @@ struct PaneState {
 
 impl PaneState {
     fn new(start: PathBuf) -> Self {
-        let path_input = start.to_string_lossy().into_owned();
+        let path_str = start.to_string_lossy().into_owned();
         Self {
-            path: start,
-            path_input,
+            path: path_str.clone(),
+            path_input: path_str,
             listing: None,
             cursor: 0,
             selected: HashSet::new(),
@@ -53,12 +55,30 @@ impl PaneState {
         }
     }
 
+    fn is_in_archive(&self) -> bool {
+        split_archive_path(&self.path).is_some()
+    }
+
     fn reload(&mut self, show_hidden: bool, keep_selection: bool) -> Result<(), String> {
-        let listing = list_directory(&self.path, show_hidden, self.sort_field, self.sort_order)
-            .map_err(|e| e.to_string())?;
-        let new_path = PathBuf::from(&listing.path);
-        let changed = new_path != self.path;
-        self.path = new_path;
+        let listing = if let Some((archive_path, internal_dir)) = split_archive_path(&self.path) {
+            list_archive_directory(
+                &archive_path,
+                &internal_dir,
+                self.sort_field,
+                self.sort_order,
+            )
+            .map_err(|e| e.to_string())?
+        } else {
+            list_directory(
+                std::path::Path::new(&self.path),
+                show_hidden,
+                self.sort_field,
+                self.sort_order,
+            )
+            .map_err(|e| e.to_string())?
+        };
+        let changed = listing.path != self.path;
+        self.path = listing.path.clone();
         self.path_input = listing.path.clone();
 
         if changed || !keep_selection {
@@ -104,6 +124,18 @@ enum ModalState {
         sources: Vec<PathBuf>,
         dest: String,
         overwrite: bool,
+    },
+    Extract {
+        archive_path: PathBuf,
+        internal_paths: Vec<String>,
+        dest: String,
+        overwrite: bool,
+    },
+    Pack {
+        sources: Vec<PathBuf>,
+        dest_dir: PathBuf,
+        archive_name: String,
+        format: PackFormat,
     },
     Move {
         sources: Vec<PathBuf>,
@@ -201,7 +233,7 @@ impl FileRiftApp {
         }
     }
 
-    fn navigate(&mut self, id: PaneId, target: PathBuf) {
+    fn navigate(&mut self, id: PaneId, target: String) {
         let hidden = self.show_hidden;
         let pane = self.pane_mut(id);
         let prev = pane.path.clone();
@@ -220,24 +252,51 @@ impl FileRiftApp {
             .as_ref()
             .and_then(|l| l.entries.get(self.pane(id).cursor))
             .cloned();
-        if let Some(entry) = entry
-            && entry.is_dir
+        let Some(entry) = entry else {
+            return;
+        };
+        if entry.is_dir {
+            self.navigate(id, entry.path);
+        } else if !self.pane(id).is_in_archive()
+            && is_supported_archive(std::path::Path::new(&entry.path))
         {
-            self.navigate(id, PathBuf::from(entry.path));
+            let vfs_root = format_archive_path(std::path::Path::new(&entry.path), "");
+            self.navigate(id, vfs_root);
         }
     }
 
     fn open_copy_modal(&mut self) {
+        let opposite = self.pane(self.active.opposite());
+        if opposite.is_in_archive() {
+            self.set_toast(
+                "Opposite pane is inside an archive. Navigate to a real folder first.",
+                true,
+            );
+            return;
+        }
+        let dest = opposite.path.clone();
+
+        if let Some((archive_path, _)) = split_archive_path(&self.pane(self.active).path) {
+            let targets = self.pane(self.active).target_entries();
+            let internal_paths: Vec<String> = targets
+                .into_iter()
+                .filter_map(|e| split_archive_path(&e.path).map(|(_, inner)| inner))
+                .collect();
+            self.modal = Some(ModalState::Extract {
+                archive_path,
+                internal_paths,
+                dest,
+                overwrite: false,
+            });
+            self.modal_just_opened = true;
+            return;
+        }
+
         let targets = self.pane(self.active).target_entries();
         if targets.is_empty() {
             self.set_toast("No items selected to copy.", true);
             return;
         }
-        let dest = self
-            .pane(self.active.opposite())
-            .path
-            .to_string_lossy()
-            .into_owned();
         self.modal = Some(ModalState::Copy {
             sources: targets.into_iter().map(|e| PathBuf::from(e.path)).collect(),
             dest,
@@ -246,17 +305,51 @@ impl FileRiftApp {
         self.modal_just_opened = true;
     }
 
+    fn open_pack_modal(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast("Cannot pack while inside an archive.", true);
+            return;
+        }
+        let opposite = self.pane(self.active.opposite());
+        if opposite.is_in_archive() {
+            self.set_toast(
+                "Switch opposite pane to a real folder to save the archive.",
+                true,
+            );
+            return;
+        }
+        let targets = self.pane(self.active).target_entries();
+        if targets.is_empty() {
+            self.set_toast("Select one or more items to pack.", true);
+            return;
+        }
+        let default_stem = if targets.len() == 1 {
+            targets[0].name.clone()
+        } else {
+            "archive".to_string()
+        };
+        self.modal = Some(ModalState::Pack {
+            sources: targets.into_iter().map(|e| PathBuf::from(e.path)).collect(),
+            dest_dir: PathBuf::from(&opposite.path),
+            archive_name: default_stem,
+            format: PackFormat::Zip,
+        });
+        self.modal_just_opened = true;
+    }
+
     fn open_move_modal(&mut self) {
+        if self.pane(self.active).is_in_archive()
+            || self.pane(self.active.opposite()).is_in_archive()
+        {
+            self.set_toast("Archives are read-only for Move. Use F5 to extract.", true);
+            return;
+        }
         let targets = self.pane(self.active).target_entries();
         if targets.is_empty() {
             self.set_toast("No items selected to move.", true);
             return;
         }
-        let dest = self
-            .pane(self.active.opposite())
-            .path
-            .to_string_lossy()
-            .into_owned();
+        let dest = self.pane(self.active.opposite()).path.clone();
         self.modal = Some(ModalState::Move {
             sources: targets.into_iter().map(|e| PathBuf::from(e.path)).collect(),
             dest,
@@ -266,6 +359,10 @@ impl FileRiftApp {
     }
 
     fn open_rename_modal(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast("Cannot rename entries inside an archive.", true);
+            return;
+        }
         let entry = self
             .pane(self.active)
             .listing
@@ -286,7 +383,11 @@ impl FileRiftApp {
     }
 
     fn open_mkdir_modal(&mut self) {
-        let parent = self.pane(self.active).path.clone();
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast("Cannot create directories inside an archive.", true);
+            return;
+        }
+        let parent = PathBuf::from(&self.pane(self.active).path);
         self.modal = Some(ModalState::MkDir {
             parent,
             name: String::new(),
@@ -295,6 +396,10 @@ impl FileRiftApp {
     }
 
     fn open_delete_modal(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast("Cannot delete entries inside an archive.", true);
+            return;
+        }
         let targets = self.pane(self.active).target_entries();
         if targets.is_empty() {
             self.set_toast("No items selected to delete.", true);
@@ -322,6 +427,7 @@ impl FileRiftApp {
             f3,
             f4,
             f5,
+            alt_f5,
             f6,
             shift_f6,
             f7,
@@ -343,7 +449,8 @@ impl FileRiftApp {
                 i.key_pressed(Key::Backspace),
                 i.key_pressed(Key::F3),
                 i.key_pressed(Key::F4),
-                i.key_pressed(Key::F5),
+                !i.modifiers.alt && i.key_pressed(Key::F5),
+                i.modifiers.alt && i.key_pressed(Key::F5),
                 !i.modifiers.shift && i.key_pressed(Key::F6),
                 i.modifiers.shift && i.key_pressed(Key::F6),
                 i.key_pressed(Key::F7),
@@ -410,7 +517,7 @@ impl FileRiftApp {
                 .as_ref()
                 .and_then(|l| l.parent.clone());
             if let Some(parent) = parent {
-                self.navigate(active, PathBuf::from(parent));
+                self.navigate(active, parent);
             }
         }
         if f3 {
@@ -419,7 +526,9 @@ impl FileRiftApp {
         if f4 {
             self.set_toast("F4 Editor arrives in Milestone 6.", false);
         }
-        if f5 {
+        if alt_f5 {
+            self.open_pack_modal();
+        } else if f5 {
             self.open_copy_modal();
         }
         if shift_f6 {
@@ -510,6 +619,18 @@ impl FileRiftApp {
 
             if icon_button(
                 ui,
+                IconKind::Archive,
+                "Pack",
+                false,
+                "Create .zip or .tar.gz archive (Alt+F5)",
+            )
+            .clicked()
+            {
+                self.open_pack_modal();
+            }
+
+            if icon_button(
+                ui,
                 IconKind::QuickView,
                 "Quick View",
                 self.quick_view,
@@ -568,9 +689,9 @@ impl FileRiftApp {
             }
 
             // 1. Mount bar
-            let mut jump_to: Option<PathBuf> = None;
+            let mut jump_to: Option<String> = None;
             ui.horizontal_wrapped(|ui| {
-                let current_str = self.pane(id).path.to_string_lossy().into_owned();
+                let current_str = self.pane(id).path.clone();
                 for mount in &self.mounts {
                     let icon = if mount.label == "Home" {
                         IconKind::Home
@@ -581,7 +702,7 @@ impl FileRiftApp {
                         || (mount.path != "/"
                             && current_str.starts_with(&format!("{}/", mount.path)));
                     if icon_button(ui, icon, &mount.label, is_current, &mount.path).clicked() {
-                        jump_to = Some(PathBuf::from(&mount.path));
+                        jump_to = Some(mount.path.clone());
                     }
                 }
             });
@@ -593,7 +714,7 @@ impl FileRiftApp {
             ui.add_space(3.0);
 
             // 2. Path input
-            let mut navigate_input: Option<PathBuf> = None;
+            let mut navigate_input: Option<String> = None;
             let mut path_focused = false;
             {
                 let pane = self.pane_mut(id);
@@ -606,7 +727,7 @@ impl FileRiftApp {
                     path_focused = true;
                 }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    navigate_input = Some(PathBuf::from(pane.path_input.trim()));
+                    navigate_input = Some(pane.path_input.trim().to_string());
                 }
             }
             if path_focused {
@@ -828,9 +949,11 @@ impl FileRiftApp {
             // 5. Status bar
             ui.separator();
             ui.horizontal(|ui| {
+                let in_archive = self.pane(id).is_in_archive();
                 if let Some(l) = &self.pane(id).listing {
+                    let prefix = if in_archive { "[ARCHIVE] " } else { "" };
                     ui.small(format!(
-                        "{} dirs, {} files ({})",
+                        "{prefix}{} dirs, {} files ({})",
                         l.total_dirs,
                         l.total_files,
                         format_bytes(l.total_bytes)
@@ -994,6 +1117,14 @@ impl FileRiftApp {
 
         let title = match &modal {
             ModalState::Copy { sources, .. } => format!("Copy {} item(s)", sources.len()),
+            ModalState::Extract { internal_paths, .. } => {
+                if internal_paths.is_empty() {
+                    "Extract entire archive".to_string()
+                } else {
+                    format!("Extract {} item(s) from archive", internal_paths.len())
+                }
+            }
+            ModalState::Pack { sources, .. } => format!("Pack {} item(s)", sources.len()),
             ModalState::Move { sources, .. } => format!("Move {} item(s)", sources.len()),
             ModalState::Rename { .. } => "Rename".to_string(),
             ModalState::MkDir { .. } => "Create Directory (F7)".to_string(),
@@ -1004,7 +1135,7 @@ impl FileRiftApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([420.0, 140.0])
+            .fixed_size([440.0, 150.0])
             .show(ctx, |ui| {
                 match &mut modal {
                     ModalState::Copy {
@@ -1019,6 +1150,40 @@ impl FileRiftApp {
                             resp.request_focus();
                         }
                         ui.checkbox(overwrite, "Overwrite existing files");
+                    }
+                    ModalState::Extract {
+                        dest, overwrite, ..
+                    } => {
+                        ui.label("Extract to destination directory:");
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::TextEdit::singleline(dest).font(egui::TextStyle::Monospace),
+                        );
+                        if self.modal_just_opened {
+                            resp.request_focus();
+                        }
+                        ui.checkbox(overwrite, "Overwrite existing files");
+                    }
+                    ModalState::Pack {
+                        dest_dir,
+                        archive_name,
+                        format,
+                        ..
+                    } => {
+                        ui.label(format!("Archive name in {}:", dest_dir.display()));
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::TextEdit::singleline(archive_name)
+                                .font(egui::TextStyle::Monospace),
+                        );
+                        if self.modal_just_opened {
+                            resp.request_focus();
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Format:");
+                            ui.radio_value(format, PackFormat::Zip, ".zip");
+                            ui.radio_value(format, PackFormat::TarGz, ".tar.gz");
+                        });
                     }
                     ModalState::Move {
                         dest, overwrite, ..
@@ -1106,6 +1271,60 @@ impl FileRiftApp {
                     }
                     Err(e) => self.set_toast(e.to_string(), true),
                 },
+                ModalState::Extract {
+                    archive_path,
+                    internal_paths,
+                    dest,
+                    overwrite,
+                } => match extract_archive_entries(
+                    &archive_path,
+                    &internal_paths,
+                    &PathBuf::from(dest.trim()),
+                    overwrite,
+                ) {
+                    Ok(res) => {
+                        self.pane_mut(self.active).selected.clear();
+                        self.refresh_both(true);
+                        self.set_toast(
+                            format!(
+                                "Extracted {} file(s) ({})",
+                                res.processed,
+                                format_bytes(res.bytes)
+                            ),
+                            false,
+                        );
+                    }
+                    Err(e) => self.set_toast(e.to_string(), true),
+                },
+                ModalState::Pack {
+                    sources,
+                    dest_dir,
+                    archive_name,
+                    format,
+                } => {
+                    let trimmed = archive_name.trim();
+                    if !trimmed.is_empty() {
+                        let ext = format.extension();
+                        let file_name =
+                            if trimmed.to_ascii_lowercase().ends_with(&format!(".{ext}")) {
+                                trimmed.to_string()
+                            } else {
+                                format!("{trimmed}.{ext}")
+                            };
+                        let output_path = dest_dir.join(&file_name);
+                        match create_archive(&sources, &output_path, format) {
+                            Ok(res) => {
+                                self.pane_mut(self.active).selected.clear();
+                                self.refresh_both(true);
+                                self.set_toast(
+                                    format!("Created {file_name} ({} file(s))", res.processed),
+                                    false,
+                                );
+                            }
+                            Err(e) => self.set_toast(e.to_string(), true),
+                        }
+                    }
+                }
                 ModalState::Move {
                     sources,
                     dest,
