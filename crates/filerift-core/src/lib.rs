@@ -2,6 +2,7 @@ pub mod archive;
 pub mod detect;
 pub mod error;
 pub mod fs;
+pub mod inspect;
 pub mod media;
 pub mod model;
 pub mod mounts;
@@ -19,6 +20,10 @@ pub use archive::{
 pub use detect::detect_file_kind;
 pub use error::{CoreError, CoreResult};
 pub use fs::{default_start_dir, list_directory};
+pub use inspect::{
+    DirSizeSummary, FileChecksums, FileProperties, ShellOutput, calculate_dir_size,
+    compute_file_checksums, inspect_path, open_terminal_in, run_shell_command, set_posix_mode,
+};
 pub use media::{PdfPreview, VideoPreview, load_pdf_preview, load_video_preview};
 pub use model::{DirectoryListing, FileEntry, FileKind, SortField, SortOrder};
 pub use mounts::{MountPoint, list_mounts};
