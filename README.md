@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.1.2`)
+## Current Features (`v0.1.3`)
 
 - **Dual-pane keyboard-first UI**: independent sortable panes (Name, Ext, Size, Modified), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Flat monochromatic vector icons**: crisp `egui::Painter` icons for toolbar actions and file types that automatically adapt to your active theme.
@@ -13,6 +13,10 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
   - Browse inside `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, `.7z` (native Rust), and `.rar` (via system `7z`/`unrar`/`bsdtar` fallback) like regular directories (`Enter` to enter, `Backspace` / `..` to exit).
   - Extract selected items or full archives to the opposite pane with `F5`.
   - Pack selected files/folders into `.zip`, `.tar.gz`, or `.7z` with `Alt+F5` (or the `Pack` toolbar button).
+- **Native `F3` Viewer & `Ctrl+Q` Quick Preview**:
+  - Print-ready paper-sheet rendering for `TXT`, `Markdown`, and `HTML` (headings, lists, blockquotes, code blocks, tables) with a `Print View` / `Raw Source` toggle.
+  - Native image viewer (`PNG`, `JPEG`, `GIF`, `WebP`) with `Fit`, `100%`, and zoom controls.
+  - Automatic hex dump view for binary files, and in-memory preview even for files inside `.zip`, `.tar.*`, and `.7z` archives.
 - **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
 
 ## Keyboard Shortcuts
@@ -25,7 +29,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `Backspace` | Go to parent directory / exit archive |
 | `Space` / `Insert` | Toggle selection on current item |
 | `Ctrl+A` / `Esc` | Select all / Clear selection |
-| `F3` | Open Native Viewer *(Milestone 4–5)* |
+| `F3` | Open Native Viewer (`TXT`, `MD`, `HTML`, images, hex dump) |
 | `F4` | Open Built-in Editor *(Milestone 6)* |
 | `F5` | Copy to opposite pane (or Extract when inside an archive) |
 | `Alt+F5` | Pack selected items to `.zip`, `.tar.gz`, or `.7z` |
@@ -42,7 +46,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - [x] **Milestone 1**: Cargo workspace, magic-byte file detection, CI/packaging workflows
 - [x] **Milestone 2**: File operations (`F5`–`F8`, `Shift+F6`), multi-selection, mounts, flat monochrome icons, Linux Qt6 theme palette
 - [x] **Milestone 3**: Native multi-format archive VFS browsing, extraction, and packing
-- [ ] **Milestone 4**: `F3` Viewer & `Ctrl+Q` Quick Preview with print-style rendering for `TXT`, `MD`, `HTML`, and images (`GIF`, `JPEG`, `PNG`, `WebP`)
+- [x] **Milestone 4**: `F3` Viewer & `Ctrl+Q` Quick Preview with print-style rendering for `TXT`, `MD`, `HTML`, and images (`GIF`, `JPEG`, `PNG`, `WebP`)
 - [ ] **Milestone 5**: Native `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, and Video preview/playback
 - [ ] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
 
