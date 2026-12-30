@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-deb-appimage:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -27,7 +27,6 @@ jobs:
             libxcursor-dev \
             libxrandr-dev \
             libxi-dev \
-            libfuse2 \
             curl
           cargo install cargo-deb --locked
       - name: Build release binary and .deb package
@@ -55,7 +54,7 @@ jobs:
             FileRift-x86_64.AppImage
 
   build-rpm-fedora:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     container:
       image: fedora:41
     steps:
@@ -79,7 +78,7 @@ jobs:
           path: /root/rpmbuild/RPMS/*/*.rpm
 
   build-rpm-opensuse:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     container:
       image: opensuse/tumbleweed
     steps:
@@ -123,7 +122,7 @@ jobs:
             packaging/windows/FileRift-*-setup.exe
 
   build-arch:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     container:
       image: archlinux:latest
     steps:
@@ -150,7 +149,7 @@ jobs:
       - build-rpm-opensuse
       - build-windows
       - build-arch
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
