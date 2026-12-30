@@ -20,6 +20,9 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
   - Native image viewer (`PNG`, `JPEG`, `GIF`, `WebP`) with zoom controls.
   - Video preview (`MP4`, `MKV`, `WebM`, `AVI`, `MOV`) with metadata and interactive timeline scrubbing (`ffmpeg`/`ffprobe`).
   - Automatic hex dump view for binary files, and in-memory preview even for files inside `.zip`, `.tar.*`, and `.7z` archives.
+- **Built-in `F4` Editor**:
+  - Theme-adaptive syntax highlighting (Rust, C/JS/TS, Python, Shell, HTML/XML, Markdown, JSON, TOML/YAML/INI), line numbers gutter, word wrap toggle.
+  - Inline Find & Replace (`Ctrl+F`) with match counter and case-sensitivity toggle, `Ctrl+S` save with automatic pane refresh, and unsaved-changes guard on close (`Esc`).
 - **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
 
 ## Keyboard Shortcuts
@@ -33,7 +36,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `Space` / `Insert` | Toggle selection on current item |
 | `Ctrl+A` / `Esc` | Select all / Clear selection |
 | `F3` | Open Native Viewer (`TXT`, `MD`, `HTML`, `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, images, video, hex) |
-| `F4` | Open Built-in Editor *(Milestone 6)* |
+| `F4` | Open Built-in Editor (syntax highlighting, `Ctrl+F` Find/Replace, `Ctrl+S` Save) |
 | `F5` | Copy to opposite pane (or Extract when inside an archive) |
 | `Alt+F5` | Pack selected items to `.zip`, `.tar.gz`, or `.7z` |
 | `F6` / `Shift+F6` | Move to opposite pane / Rename in place |
@@ -51,7 +54,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - [x] **Milestone 3**: Native multi-format archive VFS browsing, extraction, and packing
 - [x] **Milestone 4**: `F3` Viewer & `Ctrl+Q` Quick Preview with print-style rendering for `TXT`, `MD`, `HTML`, and images (`GIF`, `JPEG`, `PNG`, `WebP`)
 - [x] **Milestone 5**: Native `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, and Video preview/playback
-- [ ] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
+- [x] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
 
 ## Building from Source
 
