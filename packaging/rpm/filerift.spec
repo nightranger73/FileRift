@@ -1,5 +1,5 @@
 Name:           filerift
-Version:        %{?version}%{!?version:0.2.3}
+Version:        %{?version}%{!?version:0.2.4}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -47,6 +47,9 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Wed Dec 30 2026 nightranger73 - 0.2.4-1
+- Add Properties & chmod editor (Alt+Enter), folder size calculation (Alt+Shift+Enter), SHA256/MD5 checksums, Command Line bar, and Open Terminal (F9)
+
 * Wed Dec 30 2026 nightranger73 - 0.2.3-1
 - Add Multi-Rename Tool (Ctrl+M) with [N]/[E]/[C] templates and Compare Directories (Shift+F2)
 
