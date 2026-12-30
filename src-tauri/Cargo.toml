@@ -1,0 +1,21 @@
+[package]
+name = "filerift"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Dual-pane file manager inspired by Double Commander"
+
+[lib]
+name = "filerift_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+filerift-core = { path = "../crates/filerift-core" }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
