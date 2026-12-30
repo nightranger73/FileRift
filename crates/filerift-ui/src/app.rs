@@ -13,6 +13,7 @@ use filerift_core::{
     move_entries, rename_entry, split_archive_path,
 };
 
+use crate::editor::{EditorAction, EditorState};
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
 use crate::theme::apply_theme_preference;
 use crate::viewer::ViewerState;
@@ -173,6 +174,7 @@ pub struct FileRiftApp {
     quick_viewer: ViewerState,
     f3_viewer_open: bool,
     f3_viewer: ViewerState,
+    f4_editor: EditorState,
     theme: ThemePreference,
     theme_source: Option<String>,
     modal: Option<ModalState>,
@@ -200,6 +202,7 @@ impl FileRiftApp {
             quick_viewer: ViewerState::default(),
             f3_viewer_open: false,
             f3_viewer: ViewerState::default(),
+            f4_editor: EditorState::default(),
             theme: ThemePreference::System,
             theme_source,
             modal: None,
@@ -436,7 +439,37 @@ impl FileRiftApp {
         self.f3_viewer_open = true;
     }
 
+    fn open_f4_editor(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast(
+                "Cannot edit files inside an archive. Extract with F5 first.",
+                true,
+            );
+            return;
+        }
+        let entry = self
+            .pane(self.active)
+            .listing
+            .as_ref()
+            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_toast("No file selected to edit.", true);
+            return;
+        };
+        if entry.is_dir || entry.is_parent {
+            self.set_toast("Select a file to open in F4 Editor.", true);
+            return;
+        }
+        if let Err(err) = self.f4_editor.open_file(std::path::Path::new(&entry.path)) {
+            self.set_toast(err, true);
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &Context) {
+        if self.f4_editor.open {
+            return;
+        }
         if self.f3_viewer_open {
             if ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::F3)) {
                 self.f3_viewer_open = false;
@@ -557,7 +590,7 @@ impl FileRiftApp {
             self.open_f3_viewer(ctx);
         }
         if f4 {
-            self.set_toast("F4 Editor arrives in Milestone 6.", false);
+            self.open_f4_editor();
         }
         if alt_f5 {
             self.open_pack_modal();
@@ -1078,12 +1111,12 @@ impl FileRiftApp {
                 &mut cols[1],
                 IconKind::Edit,
                 "F4 Edit",
-                false,
+                self.f4_editor.open,
                 "Open Editor (F4)",
             )
             .clicked()
             {
-                self.set_toast("F4 Editor arrives in Milestone 6.", false);
+                self.open_f4_editor();
             }
             if icon_button(
                 &mut cols[2],
@@ -1456,6 +1489,11 @@ impl eframe::App for FileRiftApp {
         });
 
         self.render_f3_viewer_window(ctx);
+        if let EditorAction::Saved(msg) = self.f4_editor.render_window(ctx) {
+            self.quick_viewer.clear();
+            self.refresh_both(true);
+            self.set_toast(msg, false);
+        }
         self.render_modal(ctx);
 
         if let Some(toast) = &self.toast {
