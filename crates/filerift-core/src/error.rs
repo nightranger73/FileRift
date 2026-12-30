@@ -16,6 +16,9 @@ pub enum CoreError {
 
     #[error("Invalid file or directory name: {0}")]
     InvalidName(String),
+
+    #[error("Archive error: {0}")]
+    Archive(String),
 }
 
 pub type CoreResult<T> = Result<T, CoreError>;
