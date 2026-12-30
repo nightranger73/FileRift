@@ -1,0 +1,34 @@
+[package]
+name = "filerift-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Dual-pane file manager in Rust inspired by Double Commander"
+
+[[bin]]
+name = "filerift"
+path = "src/main.rs"
+
+[dependencies]
+filerift-core = { path = "../filerift-core" }
+eframe.workspace = true
+egui.workspace = true
+
+[package.metadata.deb]
+name = "filerift"
+maintainer = "nightranger73 <https://github.com/nightranger73/FileRift>"
+copyright = "2026, nightranger73"
+license-file = ["../../LICENSE", "0"]
+extended-description = """
+FileRift is a fast, cross-platform dual-pane file manager written in Rust,
+inspired by Double Commander, with native archive support, F3 Viewer,
+F4 Editor, and Ctrl+Q Quick Preview."""
+section = "utils"
+priority = "optional"
+assets = [
+    ["../../target/release/filerift", "usr/bin/filerift", "755"],
+    ["../../packaging/linux/filerift.desktop", "usr/share/applications/filerift.desktop", "644"],
+    ["../../assets/filerift.png", "usr/share/icons/hicolor/256x256/apps/filerift.png", "644"],
+]
