@@ -7,9 +7,10 @@ use egui::{
 };
 use filerift_core::{
     DirectoryListing, FileEntry, MountPoint, PackFormat, SortField, SortOrder, copy_entries,
-    create_archive, create_directory, default_start_dir, delete_entries, extract_archive_entries,
-    format_archive_path, is_supported_archive, list_archive_directory, list_directory, list_mounts,
-    move_entries, rename_entry, split_archive_path,
+    create_archive, create_directory, create_file, default_start_dir, delete_entries,
+    extract_archive_entries, format_archive_path, is_supported_archive, list_archive_directory,
+    list_directory, list_mounts, move_entries, open_with_system, rename_entry, split_archive_path,
+    trash_entries,
 };
 
 use crate::editor::{EditorAction, EditorState};
@@ -289,9 +290,30 @@ enum ModalState {
         parent: PathBuf,
         name: String,
     },
+    NewFile {
+        parent: PathBuf,
+        name: String,
+    },
     Delete {
         targets: Vec<FileEntry>,
+        permanent: bool,
     },
+}
+
+enum ContextAction {
+    Open,
+    OpenSystem(String),
+    View,
+    Edit,
+    Copy,
+    Move,
+    Rename,
+    Pack,
+    CopyPath(String),
+    NewFile,
+    NewFolder,
+    Trash,
+    DeletePermanent,
 }
 
 struct Toast {
@@ -488,6 +510,10 @@ impl FileRiftApp {
         {
             let vfs_root = format_archive_path(std::path::Path::new(&entry.path), "");
             self.navigate(id, vfs_root);
+        } else if !self.pane(id).is_in_archive()
+            && let Err(err) = open_with_system(std::path::Path::new(&entry.path))
+        {
+            self.set_toast(format!("Could not open file: {err}"), true);
         }
     }
 
@@ -619,7 +645,20 @@ impl FileRiftApp {
         self.modal_just_opened = true;
     }
 
-    fn open_delete_modal(&mut self) {
+    fn open_new_file_modal(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast("Cannot create files inside an archive.", true);
+            return;
+        }
+        let parent = PathBuf::from(&self.pane(self.active).path);
+        self.modal = Some(ModalState::NewFile {
+            parent,
+            name: String::new(),
+        });
+        self.modal_just_opened = true;
+    }
+
+    fn open_delete_modal(&mut self, permanent: bool) {
         if self.pane(self.active).is_in_archive() {
             self.set_toast("Cannot delete entries inside an archive.", true);
             return;
@@ -629,7 +668,7 @@ impl FileRiftApp {
             self.set_toast("No items selected to delete.", true);
             return;
         }
-        self.modal = Some(ModalState::Delete { targets });
+        self.modal = Some(ModalState::Delete { targets, permanent });
         self.modal_just_opened = true;
     }
 
@@ -705,12 +744,14 @@ impl FileRiftApp {
             back,
             f3,
             f4,
+            shift_f4,
             f5,
             alt_f5,
             f6,
             shift_f6,
             f7,
             f8,
+            shift_f8,
             ctrl_q,
             ctrl_h,
             ctrl_r,
@@ -735,13 +776,15 @@ impl FileRiftApp {
                 i.key_pressed(Key::Enter),
                 i.key_pressed(Key::Backspace),
                 i.key_pressed(Key::F3),
-                i.key_pressed(Key::F4),
+                !i.modifiers.shift && i.key_pressed(Key::F4),
+                i.modifiers.shift && i.key_pressed(Key::F4),
                 !i.modifiers.alt && i.key_pressed(Key::F5),
                 i.modifiers.alt && i.key_pressed(Key::F5),
                 !i.modifiers.shift && i.key_pressed(Key::F6),
                 i.modifiers.shift && i.key_pressed(Key::F6),
                 i.key_pressed(Key::F7),
-                i.key_pressed(Key::F8) || i.key_pressed(Key::Delete),
+                !i.modifiers.shift && (i.key_pressed(Key::F8) || i.key_pressed(Key::Delete)),
+                i.modifiers.shift && (i.key_pressed(Key::F8) || i.key_pressed(Key::Delete)),
                 ctrl && i.key_pressed(Key::Q),
                 ctrl && i.key_pressed(Key::H),
                 ctrl && i.key_pressed(Key::R),
@@ -824,7 +867,9 @@ impl FileRiftApp {
         if f3 {
             self.open_f3_viewer(ctx);
         }
-        if f4 {
+        if shift_f4 {
+            self.open_new_file_modal();
+        } else if f4 {
             self.open_f4_editor();
         }
         if alt_f5 {
@@ -840,8 +885,10 @@ impl FileRiftApp {
         if f7 {
             self.open_mkdir_modal();
         }
-        if f8 {
-            self.open_delete_modal();
+        if shift_f8 {
+            self.open_delete_modal(true);
+        } else if f8 {
+            self.open_delete_modal(false);
         }
         if ctrl_q {
             self.quick_view = !self.quick_view;
@@ -906,6 +953,10 @@ impl FileRiftApp {
                     ui.close_menu();
                     self.open_f4_editor();
                 }
+                if ui.button("New File... (Shift+F4)").clicked() {
+                    ui.close_menu();
+                    self.open_new_file_modal();
+                }
                 ui.separator();
                 if ui.button("Copy / Extract (F5)").clicked() {
                     ui.close_menu();
@@ -927,9 +978,13 @@ impl FileRiftApp {
                     ui.close_menu();
                     self.open_mkdir_modal();
                 }
-                if ui.button("Delete (F8)").clicked() {
+                if ui.button("Move to Trash (F8)").clicked() {
                     ui.close_menu();
-                    self.open_delete_modal();
+                    self.open_delete_modal(false);
+                }
+                if ui.button("Delete Permanently (Shift+F8)").clicked() {
+                    ui.close_menu();
+                    self.open_delete_modal(true);
                 }
                 ui.separator();
                 if ui.button("Quit").clicked() {
@@ -1471,6 +1526,8 @@ impl FileRiftApp {
                     let status_height = 24.0;
                     let list_height = (ui.available_height() - status_height).max(80.0);
                     let mut clicked_row: Option<(usize, bool, bool)> = None;
+                    let mut ctx_action: Option<(usize, ContextAction)> = None;
+                    let in_archive = self.pane(id).is_in_archive();
 
                     ScrollArea::vertical()
                         .id_salt(("pane_scroll", id as u8))
@@ -1696,8 +1753,119 @@ impl FileRiftApp {
                                         ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
                                     clicked_row = Some((idx, false, ctrl));
                                 }
+
+                                if row_resp.secondary_clicked() {
+                                    clicked_row = Some((idx, false, false));
+                                }
+
+                                row_resp.context_menu(|ui| {
+                                    if !entry.is_parent {
+                                        if ui.button("Open").clicked() {
+                                            ctx_action = Some((idx, ContextAction::Open));
+                                            ui.close_menu();
+                                        }
+                                        if !in_archive && !entry.is_dir {
+                                            if ui.button("Open with System App").clicked() {
+                                                ctx_action = Some((
+                                                    idx,
+                                                    ContextAction::OpenSystem(entry.path.clone()),
+                                                ));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("View (F3)").clicked() {
+                                                ctx_action = Some((idx, ContextAction::View));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("Edit (F4)").clicked() {
+                                                ctx_action = Some((idx, ContextAction::Edit));
+                                                ui.close_menu();
+                                            }
+                                        }
+                                        ui.separator();
+                                        if ui.button("Copy / Extract (F5)").clicked() {
+                                            ctx_action = Some((idx, ContextAction::Copy));
+                                            ui.close_menu();
+                                        }
+                                        if !in_archive {
+                                            if ui.button("Move (F6)").clicked() {
+                                                ctx_action = Some((idx, ContextAction::Move));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("Rename (Shift+F6)").clicked() {
+                                                ctx_action = Some((idx, ContextAction::Rename));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("Pack Archive... (Alt+F5)").clicked() {
+                                                ctx_action = Some((idx, ContextAction::Pack));
+                                                ui.close_menu();
+                                            }
+                                        }
+                                        if ui.button("Copy Full Path").clicked() {
+                                            ctx_action = Some((
+                                                idx,
+                                                ContextAction::CopyPath(entry.path.clone()),
+                                            ));
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                    }
+
+                                    if !in_archive {
+                                        if ui.button("New File... (Shift+F4)").clicked() {
+                                            ctx_action = Some((idx, ContextAction::NewFile));
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("New Folder... (F7)").clicked() {
+                                            ctx_action = Some((idx, ContextAction::NewFolder));
+                                            ui.close_menu();
+                                        }
+                                        if !entry.is_parent {
+                                            ui.separator();
+                                            if ui.button("Move to Trash (F8)").clicked() {
+                                                ctx_action = Some((idx, ContextAction::Trash));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("Delete Permanently (Shift+F8)").clicked()
+                                            {
+                                                ctx_action =
+                                                    Some((idx, ContextAction::DeletePermanent));
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    }
+                                });
                             }
                         });
+
+                    if let Some((idx, action)) = ctx_action {
+                        self.active = id;
+                        self.pane_mut(id).cursor = idx;
+                        match action {
+                            ContextAction::Open => self.activate_cursor(id),
+                            ContextAction::OpenSystem(p) => {
+                                if let Err(err) = open_with_system(std::path::Path::new(&p)) {
+                                    self.set_toast(format!("Could not open file: {err}"), true);
+                                }
+                            }
+                            ContextAction::View => {
+                                let ctx = ui.ctx().clone();
+                                self.open_f3_viewer(&ctx);
+                            }
+                            ContextAction::Edit => self.open_f4_editor(),
+                            ContextAction::Copy => self.open_copy_modal(),
+                            ContextAction::Move => self.open_move_modal(),
+                            ContextAction::Rename => self.open_rename_modal(),
+                            ContextAction::Pack => self.open_pack_modal(),
+                            ContextAction::CopyPath(p) => {
+                                ui.ctx().copy_text(p);
+                                self.set_toast("Path copied to clipboard.", false);
+                            }
+                            ContextAction::NewFile => self.open_new_file_modal(),
+                            ContextAction::NewFolder => self.open_mkdir_modal(),
+                            ContextAction::Trash => self.open_delete_modal(false),
+                            ContextAction::DeletePermanent => self.open_delete_modal(true),
+                        }
+                    }
 
                     if let Some((idx, is_double, ctrl)) = clicked_row {
                         self.active = id;
@@ -1864,13 +2032,14 @@ impl FileRiftApp {
             if icon_button(
                 &mut cols[5],
                 IconKind::Trash,
-                "F8 Delete",
+                "F8 Trash",
                 false,
-                "Delete selected (F8)",
+                "Move to Trash (F8) / Permanent Delete (Shift+F8)",
             )
             .clicked()
             {
-                self.open_delete_modal();
+                let shift = ctx.input(|i| i.modifiers.shift);
+                self.open_delete_modal(shift);
             }
             if icon_button(
                 &mut cols[6],
@@ -1914,7 +2083,14 @@ impl FileRiftApp {
             ModalState::Move { sources, .. } => format!("Move {} item(s)", sources.len()),
             ModalState::Rename { .. } => "Rename".to_string(),
             ModalState::MkDir { .. } => "Create Directory (F7)".to_string(),
-            ModalState::Delete { targets } => format!("Delete {} item(s)?", targets.len()),
+            ModalState::NewFile { .. } => "Create New File (Shift+F4)".to_string(),
+            ModalState::Delete { targets, permanent } => {
+                if *permanent {
+                    format!("Permanently delete {} item(s)?", targets.len())
+                } else {
+                    format!("Move {} item(s) to Trash?", targets.len())
+                }
+            }
         };
 
         egui::Window::new(title)
@@ -2011,8 +2187,28 @@ impl FileRiftApp {
                             resp.request_focus();
                         }
                     }
-                    ModalState::Delete { targets } => {
-                        ui.label("Permanently delete the following item(s):");
+                    ModalState::NewFile { parent, name } => {
+                        ui.label(format!("Create file inside {}:", parent.display()));
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 24.0],
+                            egui::TextEdit::singleline(name)
+                                .hint_text("notes.txt")
+                                .font(egui::TextStyle::Monospace),
+                        );
+                        if self.modal_just_opened {
+                            resp.request_focus();
+                        }
+                        ui.small("The new file will open immediately in the F4 Editor.");
+                    }
+                    ModalState::Delete { targets, permanent } => {
+                        if *permanent {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                "Permanently delete the following item(s) (cannot be undone):",
+                            );
+                        } else {
+                            ui.label("Move the following item(s) to system Trash:");
+                        }
                         ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
                             for t in targets.iter().take(15) {
                                 ui.monospace(&t.name);
@@ -2152,14 +2348,40 @@ impl FileRiftApp {
                         }
                     }
                 }
-                ModalState::Delete { targets } => {
+                ModalState::NewFile { parent, name } => {
+                    let trimmed = name.trim();
+                    if !trimmed.is_empty() {
+                        match create_file(&parent, trimmed) {
+                            Ok(created_path) => {
+                                self.refresh_both(true);
+                                if let Err(err) = self.f4_editor.open_file(&created_path) {
+                                    self.set_toast(err, true);
+                                } else {
+                                    self.set_toast(format!("Created \"{trimmed}\""), false);
+                                }
+                            }
+                            Err(e) => self.set_toast(e.to_string(), true),
+                        }
+                    }
+                }
+                ModalState::Delete { targets, permanent } => {
                     let paths: Vec<PathBuf> =
                         targets.into_iter().map(|t| PathBuf::from(t.path)).collect();
-                    match delete_entries(&paths) {
+                    let result = if permanent {
+                        delete_entries(&paths)
+                    } else {
+                        trash_entries(&paths)
+                    };
+                    match result {
                         Ok(res) => {
                             self.pane_mut(self.active).selected.clear();
                             self.refresh_both(true);
-                            self.set_toast(format!("Deleted {} item(s)", res.processed), false);
+                            let verb = if permanent {
+                                "Permanently deleted"
+                            } else {
+                                "Moved to Trash:"
+                            };
+                            self.set_toast(format!("{verb} {} item(s)", res.processed), false);
                         }
                         Err(e) => self.set_toast(e.to_string(), true),
                     }
