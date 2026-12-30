@@ -15,6 +15,7 @@ use filerift_core::{
 
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
 use crate::theme::apply_theme_preference;
+use crate::viewer::ViewerState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaneId {
@@ -169,6 +170,9 @@ pub struct FileRiftApp {
     mounts: Vec<MountPoint>,
     show_hidden: bool,
     quick_view: bool,
+    quick_viewer: ViewerState,
+    f3_viewer_open: bool,
+    f3_viewer: ViewerState,
     theme: ThemePreference,
     theme_source: Option<String>,
     modal: Option<ModalState>,
@@ -193,6 +197,9 @@ impl FileRiftApp {
             mounts,
             show_hidden: false,
             quick_view: false,
+            quick_viewer: ViewerState::default(),
+            f3_viewer_open: false,
+            f3_viewer: ViewerState::default(),
             theme: ThemePreference::System,
             theme_source,
             modal: None,
@@ -409,7 +416,33 @@ impl FileRiftApp {
         self.modal_just_opened = true;
     }
 
+    fn open_f3_viewer(&mut self, ctx: &Context) {
+        let entry = self
+            .pane(self.active)
+            .listing
+            .as_ref()
+            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_toast("No file selected to view.", true);
+            return;
+        };
+        if entry.is_dir || entry.is_parent {
+            self.set_toast("Select a file to open in F3 Viewer.", true);
+            return;
+        }
+        self.f3_viewer.clear();
+        self.f3_viewer.load_if_needed(ctx, &entry.path, "f3_viewer");
+        self.f3_viewer_open = true;
+    }
+
     fn handle_shortcuts(&mut self, ctx: &Context) {
+        if self.f3_viewer_open {
+            if ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::F3)) {
+                self.f3_viewer_open = false;
+            }
+            return;
+        }
         if self.modal.is_some() || ctx.wants_keyboard_input() {
             return;
         }
@@ -521,7 +554,7 @@ impl FileRiftApp {
             }
         }
         if f3 {
-            self.set_toast("F3 Native Viewer arrives in Milestone 4.", false);
+            self.open_f3_viewer(ctx);
         }
         if f4 {
             self.set_toast("F4 Editor arrives in Milestone 6.", false);
@@ -684,7 +717,7 @@ impl FileRiftApp {
             ui.set_min_height(ui.available_height());
 
             if self.quick_view && id == self.active.opposite() {
-                self.render_quick_view(ui);
+                self.render_quick_view(ui.ctx().clone(), ui);
                 return;
             }
 
@@ -981,55 +1014,65 @@ impl FileRiftApp {
         });
     }
 
-    fn render_quick_view(&self, ui: &mut Ui) {
-        let active_pane = self.pane(self.active);
-        let entry = active_pane
+    fn render_quick_view(&mut self, ctx: Context, ui: &mut Ui) {
+        let entry_path = self
+            .pane(self.active)
             .listing
             .as_ref()
-            .and_then(|l| l.entries.get(active_pane.cursor));
+            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
+            .filter(|e| !e.is_parent)
+            .map(|e| e.path.clone());
 
-        ui.heading("Quick Preview (Ctrl+Q)");
-        ui.separator();
-        if let Some(entry) = entry {
-            ui.horizontal(|ui| {
-                draw_icon(
-                    ui,
-                    IconKind::for_file(entry.kind, entry.is_parent, entry.is_symlink),
-                    18.0,
-                    ui.visuals().strong_text_color(),
-                );
-                ui.strong(&entry.name);
-            });
-            ui.monospace(format!(
-                "Kind: {:?}  |  Size: {}",
-                entry.kind,
-                if entry.is_dir {
-                    "<DIR>".to_string()
-                } else {
-                    format_bytes(entry.size)
-                }
-            ));
-            ui.add_space(8.0);
-            ui.label(
-                "Native Quick Preview renderers (TXT, MD, HTML, PDF, Images, Video, Office/OpenDocument) will plug in here in Milestones 4–5.",
-            );
+        if let Some(path) = entry_path {
+            self.quick_viewer.load_if_needed(&ctx, &path, "quick_view");
+            self.quick_viewer.render(ui, "quick_view");
         } else {
-            ui.label("No item selected.");
+            self.quick_viewer.clear();
+            ui.heading("Quick Preview (Ctrl+Q)");
+            ui.separator();
+            ui.label("Select a file in the active pane to preview it here.");
         }
     }
 
-    fn render_fn_bar(&mut self, ui: &mut Ui) {
+    fn render_f3_viewer_window(&mut self, ctx: &Context) {
+        if !self.f3_viewer_open {
+            return;
+        }
+        let title = self
+            .f3_viewer
+            .data
+            .as_ref()
+            .map(|d| format!("FileRift Viewer — {}", d.file_name))
+            .unwrap_or_else(|| "FileRift Viewer (F3)".to_string());
+
+        let mut open = self.f3_viewer_open;
+        let screen = ctx.screen_rect().size();
+        let win_size = vec2((screen.x * 0.86).max(520.0), (screen.y * 0.84).max(400.0));
+
+        egui::Window::new(title)
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size(win_size)
+            .show(ctx, |ui| {
+                self.f3_viewer.render(ui, "f3_viewer");
+            });
+        self.f3_viewer_open = open;
+    }
+
+    fn render_fn_bar(&mut self, ctx: &Context, ui: &mut Ui) {
         ui.columns(7, |cols| {
             if icon_button(
                 &mut cols[0],
                 IconKind::View,
                 "F3 View",
-                false,
+                self.f3_viewer_open,
                 "Open Viewer (F3)",
             )
             .clicked()
             {
-                self.set_toast("F3 Native Viewer arrives in Milestone 4.", false);
+                self.open_f3_viewer(ctx);
             }
             if icon_button(
                 &mut cols[1],
@@ -1401,7 +1444,7 @@ impl eframe::App for FileRiftApp {
 
         egui::TopBottomPanel::bottom("fn_bar").show(ctx, |ui| {
             ui.add_space(2.0);
-            self.render_fn_bar(ui);
+            self.render_fn_bar(ctx, ui);
             ui.add_space(2.0);
         });
 
@@ -1412,6 +1455,7 @@ impl eframe::App for FileRiftApp {
             });
         });
 
+        self.render_f3_viewer_window(ctx);
         self.render_modal(ctx);
 
         if let Some(toast) = &self.toast {
