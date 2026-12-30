@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FileRift</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="toolbar">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <strong>FileRift</strong>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btn-refresh" title="Refresh active pane (Ctrl+R)">Refresh</button>
+          <button id="btn-hidden" title="Toggle hidden files (Ctrl+H)">Hidden: Off</button>
+          <button id="btn-swap" title="Swap panes (Ctrl+U)">Swap Panes</button>
+          <button id="btn-quickview" title="Toggle Quick Preview in opposite pane (Ctrl+Q)">
+            Quick View (Ctrl+Q)
+          </button>
+        </div>
+      </header>
+
+      <main class="panes">
+        <section class="pane active" id="pane-left" data-pane="left">
+          <div class="pane-header">
+            <input class="path-input" id="path-left" type="text" spellcheck="false" />
+          </div>
+          <div class="pane-body" id="body-left"></div>
+          <div class="pane-status" id="status-left">Loading...</div>
+        </section>
+
+        <section class="pane" id="pane-right" data-pane="right">
+          <div class="pane-header">
+            <input class="path-input" id="path-right" type="text" spellcheck="false" />
+          </div>
+          <div class="pane-body" id="body-right"></div>
+          <div class="pane-status" id="status-right">Loading...</div>
+        </section>
+      </main>
+
+      <footer class="fn-bar">
+        <button data-action="view"><kbd>F3</kbd> View</button>
+        <button data-action="edit"><kbd>F4</kbd> Edit</button>
+        <button data-action="copy"><kbd>F5</kbd> Copy</button>
+        <button data-action="move"><kbd>F6</kbd> Move</button>
+        <button data-action="mkdir"><kbd>F7</kbd> MkDir</button>
+        <button data-action="delete"><kbd>F8</kbd> Delete</button>
+        <button data-action="quickview"><kbd>Ctrl+Q</kbd> QuickView</button>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
