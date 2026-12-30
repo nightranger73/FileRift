@@ -1,6 +1,6 @@
 # Maintainer: nightranger73 <https://github.com/nightranger73/FileRift>
 pkgname=filerift
-pkgver=0.2.3
+pkgver=0.2.4
 pkgrel=1
 pkgdesc="Dual-pane file manager in Rust inspired by Double Commander"
 arch=('x86_64' 'aarch64')
