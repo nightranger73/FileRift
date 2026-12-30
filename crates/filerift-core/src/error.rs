@@ -10,6 +10,12 @@ pub enum CoreError {
 
     #[error("Path is not a directory: {0}")]
     NotADirectory(String),
+
+    #[error("Target already exists: {0}")]
+    AlreadyExists(String),
+
+    #[error("Invalid file or directory name: {0}")]
+    InvalidName(String),
 }
 
 pub type CoreResult<T> = Result<T, CoreError>;
