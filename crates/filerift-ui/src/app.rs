@@ -6,8 +6,8 @@ use egui::{
     Align, Color32, Context, FontId, Key, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2,
 };
 use filerift_core::{
-    DirectoryListing, FileEntry, MountPoint, PackFormat, SortField, SortOrder, copy_entries,
-    create_archive, create_directory, create_file, default_start_dir, delete_entries,
+    DirectoryListing, FileEntry, MountPoint, PackFormat, SortField, SortOrder, compare_directories,
+    copy_entries, create_archive, create_directory, create_file, default_start_dir, delete_entries,
     extract_archive_entries, format_archive_path, is_supported_archive, list_archive_directory,
     list_directory, list_mounts, move_entries, open_with_system, rename_entry, split_archive_path,
     trash_entries,
@@ -15,6 +15,7 @@ use filerift_core::{
 
 use crate::editor::{EditorAction, EditorState};
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
+use crate::rename_ui::{MultiRenameUiState, RenameUiAction};
 use crate::search_ui::{SearchAction, SearchUiState};
 use crate::settings::{
     AppSettings, Bookmark, FontFamilyChoice, PaneColors, SessionState, ThemeChoice, apply_settings,
@@ -335,6 +336,7 @@ pub struct FileRiftApp {
     f3_viewer: ViewerState,
     f4_editor: EditorState,
     search_ui: SearchUiState,
+    rename_ui: MultiRenameUiState,
     settings: AppSettings,
     settings_open: bool,
     about_open: bool,
@@ -383,6 +385,7 @@ impl FileRiftApp {
             f3_viewer: ViewerState::default(),
             f4_editor: EditorState::default(),
             search_ui: SearchUiState::default(),
+            rename_ui: MultiRenameUiState::default(),
             settings,
             settings_open: false,
             about_open: false,
@@ -725,9 +728,55 @@ impl FileRiftApp {
         self.search_ui.open_for_dir(dir, self.show_hidden);
     }
 
+    fn open_multi_rename(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast("Cannot batch-rename entries inside an archive.", true);
+            return;
+        }
+        let targets = self.pane(self.active).target_entries();
+        if targets.is_empty() {
+            self.set_toast("Select one or more files for Multi-Rename (Ctrl+M).", true);
+            return;
+        }
+        let paths: Vec<PathBuf> = targets.into_iter().map(|e| PathBuf::from(e.path)).collect();
+        self.rename_ui.open_with(paths);
+    }
+
+    fn run_compare_directories(&mut self) {
+        let left_entries = self
+            .left
+            .active()
+            .listing
+            .as_ref()
+            .map(|l| l.entries.clone())
+            .unwrap_or_default();
+        let right_entries = self
+            .right
+            .active()
+            .listing
+            .as_ref()
+            .map(|l| l.entries.clone())
+            .unwrap_or_default();
+
+        let (left_diff, right_diff) = compare_directories(&left_entries, &right_entries);
+        let l_cnt = left_diff.len();
+        let r_cnt = right_diff.len();
+        self.left.active_mut().selected = left_diff;
+        self.right.active_mut().selected = right_diff;
+        if l_cnt == 0 && r_cnt == 0 {
+            self.set_toast("Directories match (no differing files found).", false);
+        } else {
+            self.set_toast(
+                format!("Compare: {l_cnt} unique/newer on Left, {r_cnt} on Right."),
+                false,
+            );
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &Context) {
         if self.f4_editor.open
             || self.search_ui.open
+            || self.rename_ui.open
             || self.settings_open
             || self.about_open
             || self.hotlist_open
@@ -786,6 +835,8 @@ impl FileRiftApp {
             alt_left,
             alt_right,
             slash,
+            ctrl_m,
+            shift_f2,
         ) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
@@ -820,6 +871,8 @@ impl FileRiftApp {
                 i.modifiers.alt && i.key_pressed(Key::ArrowLeft),
                 i.modifiers.alt && i.key_pressed(Key::ArrowRight),
                 !ctrl && !i.modifiers.alt && i.key_pressed(Key::Slash),
+                ctrl && i.key_pressed(Key::M),
+                i.modifiers.shift && i.key_pressed(Key::F2),
             )
         });
 
@@ -965,6 +1018,12 @@ impl FileRiftApp {
             pane.filter_open = true;
             pane.filter_focus = true;
         }
+        if ctrl_m {
+            self.open_multi_rename();
+        }
+        if shift_f2 {
+            self.run_compare_directories();
+        }
     }
 
     fn render_menu_bar(&mut self, ctx: &Context, ui: &mut Ui) {
@@ -1002,6 +1061,10 @@ impl FileRiftApp {
                 if ui.button("Rename (Shift+F6)").clicked() {
                     ui.close_menu();
                     self.open_rename_modal();
+                }
+                if ui.button("Multi-Rename Tool... (Ctrl+M)").clicked() {
+                    ui.close_menu();
+                    self.open_multi_rename();
                 }
                 if ui.button("New Folder (F7)").clicked() {
                     ui.close_menu();
@@ -1051,6 +1114,10 @@ impl FileRiftApp {
                     let right_path = self.right.active().path.clone();
                     self.navigate(PaneId::Left, right_path);
                     self.navigate(PaneId::Right, left_path);
+                }
+                if ui.button("Compare Directories (Shift+F2)").clicked() {
+                    ui.close_menu();
+                    self.run_compare_directories();
                 }
             });
 
@@ -2777,6 +2844,15 @@ impl eframe::App for FileRiftApp {
             self.quick_viewer.clear();
             self.refresh_both(true);
             self.set_toast(msg, false);
+        }
+        match self.rename_ui.render_window(ctx) {
+            RenameUiAction::None => {}
+            RenameUiAction::Renamed(n) => {
+                self.pane_mut(self.active).selected.clear();
+                self.refresh_both(true);
+                self.set_toast(format!("Multi-Rename: renamed {n} item(s)."), false);
+            }
+            RenameUiAction::Error(err) => self.set_toast(err, true),
         }
         self.render_settings_window(ctx);
         self.render_hotlist_window(ctx);
