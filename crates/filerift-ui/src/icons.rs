@@ -35,6 +35,7 @@ pub enum IconKind {
     Move,
     Trash,
     Settings,
+    Star,
 }
 
 impl IconKind {
@@ -407,6 +408,21 @@ fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Color3
             line((8.0, 12.8), (8.0, 14.2));
             line((1.8, 8.0), (3.2, 8.0));
             line((12.8, 8.0), (14.2, 8.0));
+        }
+        IconKind::Star => {
+            poly(&[
+                (8.0, 2.0),
+                (9.8, 5.8),
+                (14.0, 6.3),
+                (10.9, 9.2),
+                (11.7, 13.4),
+                (8.0, 11.4),
+                (4.3, 13.4),
+                (5.1, 9.2),
+                (2.0, 6.3),
+                (6.2, 5.8),
+                (8.0, 2.0),
+            ]);
         }
     }
 }
