@@ -49,6 +49,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-deb-appimage
+          retention-days: 7
           path: |
             target/debian/*.deb
             FileRift-x86_64.AppImage
@@ -75,6 +76,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm-fedora
+          retention-days: 7
           path: /root/rpmbuild/RPMS/*/*.rpm
 
   build-rpm-opensuse:
@@ -100,6 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm-opensuse
+          retention-days: 7
           path: /root/rpmbuild/RPMS/*/*.rpm
 
   build-windows:
@@ -118,6 +121,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
+          retention-days: 7
           path: |
             packaging/windows/FileRift-*-setup.exe
 
@@ -139,6 +143,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arch-pkg
+          retention-days: 7
           path: packaging/arch/*.pkg.tar.*
 
   publish-release:
