@@ -5,10 +5,12 @@ pub mod fs;
 pub mod model;
 pub mod mounts;
 pub mod ops;
+pub mod preview;
 
 pub use archive::{
     ArchiveFormat, PackFormat, create_archive, detect_archive_format, extract_archive_entries,
-    format_archive_path, is_supported_archive, list_archive_directory, split_archive_path,
+    format_archive_path, is_supported_archive, list_archive_directory, read_archive_entry_bytes,
+    split_archive_path,
 };
 pub use detect::detect_file_kind;
 pub use error::{CoreError, CoreResult};
@@ -18,3 +20,4 @@ pub use mounts::{MountPoint, list_mounts};
 pub use ops::{
     OpSummary, copy_entries, create_directory, delete_entries, move_entries, rename_entry,
 };
+pub use preview::{DocBlock, DocSpan, ImagePreview, PreviewContent, PreviewData, load_preview};
