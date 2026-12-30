@@ -2,8 +2,10 @@ pub mod archive;
 pub mod detect;
 pub mod error;
 pub mod fs;
+pub mod media;
 pub mod model;
 pub mod mounts;
+pub mod office;
 pub mod ops;
 pub mod preview;
 
@@ -15,8 +17,10 @@ pub use archive::{
 pub use detect::detect_file_kind;
 pub use error::{CoreError, CoreResult};
 pub use fs::{default_start_dir, list_directory};
+pub use media::{PdfPreview, VideoPreview, load_pdf_preview, load_video_preview};
 pub use model::{DirectoryListing, FileEntry, FileKind, SortField, SortOrder};
 pub use mounts::{MountPoint, list_mounts};
+pub use office::SheetData;
 pub use ops::{
     OpSummary, copy_entries, create_directory, delete_entries, move_entries, rename_entry,
 };
