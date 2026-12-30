@@ -3,8 +3,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Color32, Context, Key, Layout, RichText, ScrollArea, Sense, Stroke, ThemePreference, Ui,
-    vec2,
+    Align, Color32, Context, FontId, Key, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2,
 };
 use filerift_core::{
     DirectoryListing, FileEntry, MountPoint, PackFormat, SortField, SortOrder, copy_entries,
@@ -15,7 +14,7 @@ use filerift_core::{
 
 use crate::editor::{EditorAction, EditorState};
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
-use crate::theme::apply_theme_preference;
+use crate::settings::{AppSettings, FontFamilyChoice, PaneColors, ThemeChoice, apply_settings};
 use crate::viewer::ViewerState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +118,74 @@ impl PaneState {
             .into_iter()
             .collect()
     }
+    fn tab_title(&self) -> String {
+        if let Some((archive_path, inner)) = split_archive_path(&self.path) {
+            let name = archive_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "archive".to_string());
+            if inner.is_empty() {
+                return format!("[{name}]");
+            }
+            let leaf = inner.rsplit('/').next().unwrap_or(&inner);
+            return format!("[{name}]/{leaf}");
+        }
+        let p = std::path::Path::new(&self.path);
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.path.clone())
+    }
+}
+
+struct PaneTabs {
+    tabs: Vec<PaneState>,
+    active_tab: usize,
+}
+
+impl PaneTabs {
+    fn new(start: PathBuf, show_hidden: bool) -> Self {
+        let mut first = PaneState::new(start);
+        let _ = first.reload(show_hidden, false);
+        Self {
+            tabs: vec![first],
+            active_tab: 0,
+        }
+    }
+
+    fn active(&self) -> &PaneState {
+        &self.tabs[self.active_tab]
+    }
+
+    fn active_mut(&mut self) -> &mut PaneState {
+        &mut self.tabs[self.active_tab]
+    }
+
+    fn new_tab(&mut self, show_hidden: bool) {
+        let cur_path = self.active().path.clone();
+        let mut tab = PaneState::new(PathBuf::from(&cur_path));
+        tab.path = cur_path.clone();
+        tab.path_input = cur_path;
+        let _ = tab.reload(show_hidden, false);
+        self.tabs.push(tab);
+        self.active_tab = self.tabs.len() - 1;
+    }
+
+    fn close_tab(&mut self, idx: usize) {
+        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(idx);
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        }
+    }
+
+    fn next_tab(&mut self) {
+        if self.tabs.len() > 1 {
+            self.active_tab = (self.active_tab + 1) % self.tabs.len();
+        }
+    }
 }
 
 enum ModalState {
@@ -166,8 +233,8 @@ struct Toast {
 
 pub struct FileRiftApp {
     active: PaneId,
-    left: PaneState,
-    right: PaneState,
+    left: PaneTabs,
+    right: PaneTabs,
     mounts: Vec<MountPoint>,
     show_hidden: bool,
     quick_view: bool,
@@ -175,7 +242,9 @@ pub struct FileRiftApp {
     f3_viewer_open: bool,
     f3_viewer: ViewerState,
     f4_editor: EditorState,
-    theme: ThemePreference,
+    settings: AppSettings,
+    settings_open: bool,
+    about_open: bool,
     theme_source: Option<String>,
     modal: Option<ModalState>,
     modal_just_opened: bool,
@@ -184,26 +253,28 @@ pub struct FileRiftApp {
 
 impl FileRiftApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let theme_source = apply_theme_preference(&cc.egui_ctx, ThemePreference::System);
+        let settings = AppSettings::load();
+        let theme_source = apply_settings(&cc.egui_ctx, &settings);
         let start = default_start_dir();
         let mounts = list_mounts();
-        let mut left = PaneState::new(start.clone());
-        let mut right = PaneState::new(start);
-        let _ = left.reload(false, false);
-        let _ = right.reload(false, false);
+        let left = PaneTabs::new(start.clone(), settings.show_hidden);
+        let right = PaneTabs::new(start, settings.show_hidden);
+        let show_hidden = settings.show_hidden;
 
         Self {
             active: PaneId::Left,
             left,
             right,
             mounts,
-            show_hidden: false,
+            show_hidden,
             quick_view: false,
             quick_viewer: ViewerState::default(),
             f3_viewer_open: false,
             f3_viewer: ViewerState::default(),
             f4_editor: EditorState::default(),
-            theme: ThemePreference::System,
+            settings,
+            settings_open: false,
+            about_open: false,
             theme_source,
             modal: None,
             modal_just_opened: false,
@@ -211,18 +282,26 @@ impl FileRiftApp {
         }
     }
 
-    fn pane(&self, id: PaneId) -> &PaneState {
+    fn tabs(&self, id: PaneId) -> &PaneTabs {
         match id {
             PaneId::Left => &self.left,
             PaneId::Right => &self.right,
         }
     }
 
-    fn pane_mut(&mut self, id: PaneId) -> &mut PaneState {
+    fn tabs_mut(&mut self, id: PaneId) -> &mut PaneTabs {
         match id {
             PaneId::Left => &mut self.left,
             PaneId::Right => &mut self.right,
         }
+    }
+
+    fn pane(&self, id: PaneId) -> &PaneState {
+        self.tabs(id).active()
+    }
+
+    fn pane_mut(&mut self, id: PaneId) -> &mut PaneState {
+        self.tabs_mut(id).active_mut()
     }
 
     fn set_toast(&mut self, message: impl Into<String>, is_error: bool) {
@@ -235,10 +314,10 @@ impl FileRiftApp {
 
     fn refresh_both(&mut self, keep_selection: bool) {
         let hidden = self.show_hidden;
-        if let Err(err) = self.left.reload(hidden, keep_selection) {
+        if let Err(err) = self.left.active_mut().reload(hidden, keep_selection) {
             self.set_toast(err, true);
         }
-        if let Err(err) = self.right.reload(hidden, keep_selection) {
+        if let Err(err) = self.right.active_mut().reload(hidden, keep_selection) {
             self.set_toast(err, true);
         }
     }
@@ -467,7 +546,13 @@ impl FileRiftApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
-        if self.f4_editor.open {
+        if self.f4_editor.open || self.settings_open || self.about_open {
+            if self.settings_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.settings_open = false;
+            }
+            if self.about_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.about_open = false;
+            }
             return;
         }
         if self.f3_viewer_open {
@@ -502,6 +587,10 @@ impl FileRiftApp {
             ctrl_h,
             ctrl_r,
             ctrl_u,
+            ctrl_t,
+            ctrl_w,
+            ctrl_pgdn,
+            ctrl_comma,
         ) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
@@ -525,6 +614,10 @@ impl FileRiftApp {
                 ctrl && i.key_pressed(Key::H),
                 ctrl && i.key_pressed(Key::R),
                 ctrl && i.key_pressed(Key::U),
+                ctrl && i.key_pressed(Key::T),
+                ctrl && i.key_pressed(Key::W),
+                ctrl && i.key_pressed(Key::PageDown),
+                ctrl && i.key_pressed(Key::Comma),
             )
         });
 
@@ -622,18 +715,170 @@ impl FileRiftApp {
             }
         }
         if ctrl_u {
-            let left_path = self.left.path.clone();
-            let right_path = self.right.path.clone();
+            let left_path = self.left.active().path.clone();
+            let right_path = self.right.active().path.clone();
             self.navigate(PaneId::Left, right_path);
             self.navigate(PaneId::Right, left_path);
         }
+        if ctrl_t {
+            let hidden = self.show_hidden;
+            self.tabs_mut(active).new_tab(hidden);
+        }
+        if ctrl_w {
+            let idx = self.tabs(active).active_tab;
+            self.tabs_mut(active).close_tab(idx);
+        }
+        if ctrl_pgdn {
+            self.tabs_mut(active).next_tab();
+        }
+        if ctrl_comma {
+            self.settings_open = true;
+        }
+    }
+
+    fn render_menu_bar(&mut self, ctx: &Context, ui: &mut Ui) {
+        egui::menu::bar(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if ui.button("View (F3)").clicked() {
+                    ui.close_menu();
+                    self.open_f3_viewer(ctx);
+                }
+                if ui.button("Edit (F4)").clicked() {
+                    ui.close_menu();
+                    self.open_f4_editor();
+                }
+                ui.separator();
+                if ui.button("Copy / Extract (F5)").clicked() {
+                    ui.close_menu();
+                    self.open_copy_modal();
+                }
+                if ui.button("Pack Archive... (Alt+F5)").clicked() {
+                    ui.close_menu();
+                    self.open_pack_modal();
+                }
+                if ui.button("Move (F6)").clicked() {
+                    ui.close_menu();
+                    self.open_move_modal();
+                }
+                if ui.button("Rename (Shift+F6)").clicked() {
+                    ui.close_menu();
+                    self.open_rename_modal();
+                }
+                if ui.button("New Folder (F7)").clicked() {
+                    ui.close_menu();
+                    self.open_mkdir_modal();
+                }
+                if ui.button("Delete (F8)").clicked() {
+                    ui.close_menu();
+                    self.open_delete_modal();
+                }
+                ui.separator();
+                if ui.button("Quit").clicked() {
+                    ui.close_menu();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+
+            ui.menu_button("View", |ui| {
+                if ui.button("Refresh Active Pane (Ctrl+R)").clicked() {
+                    ui.close_menu();
+                    let hidden = self.show_hidden;
+                    if let Err(err) = self.pane_mut(self.active).reload(hidden, true) {
+                        self.set_toast(err, true);
+                    }
+                }
+                if ui
+                    .checkbox(&mut self.show_hidden, "Show Hidden Files (Ctrl+H)")
+                    .changed()
+                {
+                    ui.close_menu();
+                    self.settings.show_hidden = self.show_hidden;
+                    let _ = self.settings.save();
+                    self.refresh_both(true);
+                }
+                if ui
+                    .checkbox(&mut self.quick_view, "Quick Preview (Ctrl+Q)")
+                    .changed()
+                {
+                    ui.close_menu();
+                }
+                if ui.button("Swap Panes (Ctrl+U)").clicked() {
+                    ui.close_menu();
+                    let left_path = self.left.active().path.clone();
+                    let right_path = self.right.active().path.clone();
+                    self.navigate(PaneId::Left, right_path);
+                    self.navigate(PaneId::Right, left_path);
+                }
+            });
+
+            ui.menu_button("Tabs", |ui| {
+                if ui.button("New Tab (Ctrl+T)").clicked() {
+                    ui.close_menu();
+                    let hidden = self.show_hidden;
+                    self.tabs_mut(self.active).new_tab(hidden);
+                }
+                let can_close = self.tabs(self.active).tabs.len() > 1;
+                if ui
+                    .add_enabled(can_close, egui::Button::new("Close Tab (Ctrl+W)"))
+                    .clicked()
+                {
+                    ui.close_menu();
+                    let idx = self.tabs(self.active).active_tab;
+                    self.tabs_mut(self.active).close_tab(idx);
+                }
+                if ui
+                    .add_enabled(can_close, egui::Button::new("Next Tab (Ctrl+PgDn)"))
+                    .clicked()
+                {
+                    ui.close_menu();
+                    self.tabs_mut(self.active).next_tab();
+                }
+            });
+
+            ui.menu_button("Settings", |ui| {
+                if ui.button("Preferences... (Ctrl+,)").clicked() {
+                    ui.close_menu();
+                    self.settings_open = true;
+                }
+                ui.menu_button("Theme", |ui| {
+                    for (choice, label) in [
+                        (ThemeChoice::System, "System (Qt6)"),
+                        (ThemeChoice::Light, "Light"),
+                        (ThemeChoice::Dark, "Dark"),
+                    ] {
+                        if ui
+                            .selectable_value(&mut self.settings.theme, choice, label)
+                            .clicked()
+                        {
+                            ui.close_menu();
+                            self.theme_source = apply_settings(ctx, &self.settings);
+                            let _ = self.settings.save();
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.button("Reset to Defaults").clicked() {
+                    ui.close_menu();
+                    self.settings = AppSettings::default();
+                    self.show_hidden = self.settings.show_hidden;
+                    self.theme_source = apply_settings(ctx, &self.settings);
+                    let _ = self.settings.save();
+                    self.refresh_both(true);
+                    self.set_toast("Settings reset to defaults.", false);
+                }
+            });
+
+            ui.menu_button("Help", |ui| {
+                if ui.button("About FileRift").clicked() {
+                    ui.close_menu();
+                    self.about_open = true;
+                }
+            });
+        });
     }
 
     fn render_toolbar(&mut self, ctx: &Context, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.strong("FileRift");
-            ui.separator();
-
             if icon_button(
                 ui,
                 IconKind::Refresh,
@@ -669,12 +914,14 @@ impl FileRiftApp {
             .clicked()
             {
                 self.show_hidden = !self.show_hidden;
+                self.settings.show_hidden = self.show_hidden;
+                let _ = self.settings.save();
                 self.refresh_both(true);
             }
 
             if icon_button(ui, IconKind::Swap, "Swap", false, "Swap panes (Ctrl+U)").clicked() {
-                let left_path = self.left.path.clone();
-                let right_path = self.right.path.clone();
+                let left_path = self.left.active().path.clone();
+                let right_path = self.right.active().path.clone();
                 self.navigate(PaneId::Left, right_path);
                 self.navigate(PaneId::Right, left_path);
             }
@@ -708,24 +955,33 @@ impl FileRiftApp {
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (theme_icon, theme_label) = match self.theme {
-                    ThemePreference::System => (IconKind::ThemeAuto, "System"),
-                    ThemePreference::Light => (IconKind::Sun, "Light"),
-                    ThemePreference::Dark => (IconKind::Moon, "Dark"),
+                if icon_button(
+                    ui,
+                    IconKind::Settings,
+                    "Settings",
+                    self.settings_open,
+                    "Open Preferences (Ctrl+,)",
+                )
+                .clicked()
+                {
+                    self.settings_open = !self.settings_open;
+                }
+
+                let (theme_icon, theme_label) = match self.settings.theme {
+                    ThemeChoice::System => (IconKind::ThemeAuto, "System"),
+                    ThemeChoice::Light => (IconKind::Sun, "Light"),
+                    ThemeChoice::Dark => (IconKind::Moon, "Dark"),
                 };
-                let tooltip = match (&self.theme, &self.theme_source) {
-                    (ThemePreference::System, Some(src)) => {
+                let tooltip = match (&self.settings.theme, &self.theme_source) {
+                    (ThemeChoice::System, Some(src)) => {
                         format!("Active: {src} — click to switch System / Light / Dark")
                     }
                     _ => "Switch theme: System (Qt6) / Light / Dark".to_string(),
                 };
                 if icon_button(ui, theme_icon, theme_label, false, &tooltip).clicked() {
-                    self.theme = match self.theme {
-                        ThemePreference::System => ThemePreference::Light,
-                        ThemePreference::Light => ThemePreference::Dark,
-                        ThemePreference::Dark => ThemePreference::System,
-                    };
-                    self.theme_source = apply_theme_preference(ctx, self.theme);
+                    self.settings.theme = self.settings.theme.next();
+                    self.theme_source = apply_settings(ctx, &self.settings);
+                    let _ = self.settings.save();
                 }
             });
         });
@@ -753,6 +1009,54 @@ impl FileRiftApp {
                 self.render_quick_view(ui.ctx().clone(), ui);
                 return;
             }
+
+            // 0. Tab strip
+            let mut switch_tab: Option<usize> = None;
+            let mut close_tab: Option<usize> = None;
+            let mut add_tab = false;
+            ui.horizontal_wrapped(|ui| {
+                let tabs = self.tabs(id);
+                let multi = tabs.tabs.len() > 1;
+                for (t_idx, tab_state) in tabs.tabs.iter().enumerate() {
+                    let selected_tab = t_idx == tabs.active_tab;
+                    let label = tab_state.tab_title();
+                    if ui
+                        .selectable_label(selected_tab, RichText::new(label).small())
+                        .clicked()
+                    {
+                        switch_tab = Some(t_idx);
+                    }
+                    if multi
+                        && ui
+                            .add(egui::Button::new(RichText::new("×").small()).frame(false))
+                            .on_hover_text("Close tab (Ctrl+W)")
+                            .clicked()
+                    {
+                        close_tab = Some(t_idx);
+                    }
+                }
+                if ui
+                    .small_button("+")
+                    .on_hover_text("New tab (Ctrl+T)")
+                    .clicked()
+                {
+                    add_tab = true;
+                }
+            });
+            if let Some(t_idx) = switch_tab {
+                self.active = id;
+                self.tabs_mut(id).active_tab = t_idx;
+            }
+            if let Some(t_idx) = close_tab {
+                self.active = id;
+                self.tabs_mut(id).close_tab(t_idx);
+            }
+            if add_tab {
+                self.active = id;
+                let hidden = self.show_hidden;
+                self.tabs_mut(id).new_tab(hidden);
+            }
+            ui.separator();
 
             // 1. Mount bar
             let mut jump_to: Option<String> = None;
@@ -889,10 +1193,14 @@ impl FileRiftApp {
                         Color32::from_rgb(146, 64, 14)
                     };
 
+                    let icon_size = self.settings.icon_size.clamp(12.0, 26.0);
+                    let font_size = self.settings.font_size.clamp(10.0, 22.0);
+                    let list_family = self.settings.list_font.to_egui();
+                    let row_h = (icon_size + 8.0).max(font_size + 8.0);
+
                     for (idx, entry) in listing.entries.iter().enumerate() {
                         let is_cursor = idx == cursor;
                         let is_selected = selected.contains(&entry.path);
-                        let row_h = 22.0;
 
                         let (row_rect, row_resp) = ui
                             .allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -931,17 +1239,19 @@ impl FileRiftApp {
                         draw_icon(
                             &mut row_ui,
                             IconKind::for_file(entry.kind, entry.is_parent, entry.is_symlink),
-                            14.0,
+                            icon_size,
                             fg,
                         );
                         row_ui.add_space(4.0);
 
-                        let mut name_text = RichText::new(&entry.name).color(fg);
+                        let mut name_text = RichText::new(&entry.name)
+                            .font(FontId::new(font_size, list_family.clone()))
+                            .color(fg);
                         if entry.is_dir {
                             name_text = name_text.strong();
                         }
                         row_ui.add_sized(
-                            [name_w - 22.0, row_h],
+                            [(name_w - icon_size - 8.0).max(60.0), row_h],
                             egui::Label::new(name_text).truncate().selectable(false),
                         );
 
@@ -1459,6 +1769,197 @@ impl FileRiftApp {
             self.modal = Some(modal);
         }
     }
+    fn render_settings_window(&mut self, ctx: &Context) {
+        if !self.settings_open {
+            return;
+        }
+        let mut open = self.settings_open;
+        let mut changed = false;
+
+        egui::Window::new("Settings — FileRift")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([440.0, 390.0])
+            .show(ctx, |ui| {
+                ui.strong("Theme");
+                ui.horizontal(|ui| {
+                    changed |= ui
+                        .radio_value(
+                            &mut self.settings.theme,
+                            ThemeChoice::System,
+                            "System (Qt6)",
+                        )
+                        .changed();
+                    changed |= ui
+                        .radio_value(&mut self.settings.theme, ThemeChoice::Light, "Light")
+                        .changed();
+                    changed |= ui
+                        .radio_value(&mut self.settings.theme, ThemeChoice::Dark, "Dark")
+                        .changed();
+                });
+
+                ui.separator();
+                ui.strong("Panel Colors");
+                let prev_custom = self.settings.use_custom_colors;
+                if ui
+                    .checkbox(
+                        &mut self.settings.use_custom_colors,
+                        "Use custom panel colors",
+                    )
+                    .changed()
+                {
+                    if !prev_custom && self.settings.use_custom_colors {
+                        self.settings.colors = PaneColors::from_visuals(ui.visuals());
+                    }
+                    changed = true;
+                }
+
+                ui.add_enabled_ui(self.settings.use_custom_colors, |ui| {
+                    egui::Grid::new("settings_colors_grid")
+                        .num_columns(2)
+                        .spacing([16.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("Pane background:");
+                            changed |= ui
+                                .color_edit_button_srgb(&mut self.settings.colors.pane_bg)
+                                .changed();
+                            ui.end_row();
+
+                            ui.label("Alternate row:");
+                            changed |= ui
+                                .color_edit_button_srgb(&mut self.settings.colors.alt_row_bg)
+                                .changed();
+                            ui.end_row();
+
+                            ui.label("Text & icons:");
+                            changed |= ui
+                                .color_edit_button_srgb(&mut self.settings.colors.pane_text)
+                                .changed();
+                            ui.end_row();
+
+                            ui.label("Cursor / accent:");
+                            changed |= ui
+                                .color_edit_button_srgb(&mut self.settings.colors.cursor_bg)
+                                .changed();
+                            ui.end_row();
+
+                            ui.label("Cursor text & icon:");
+                            changed |= ui
+                                .color_edit_button_srgb(&mut self.settings.colors.cursor_text)
+                                .changed();
+                            ui.end_row();
+                        });
+
+                    if ui.small_button("Sync from active theme").clicked() {
+                        self.settings.use_custom_colors = false;
+                        self.theme_source = apply_settings(ctx, &self.settings);
+                        self.settings.colors = PaneColors::from_visuals(&ctx.style().visuals);
+                        self.settings.use_custom_colors = true;
+                        changed = true;
+                    }
+                });
+
+                ui.separator();
+                ui.strong("Fonts & Icons");
+                egui::Grid::new("settings_fonts_grid")
+                    .num_columns(2)
+                    .spacing([16.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label("UI / List font size:");
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.settings.font_size, 10.0..=22.0)
+                                    .suffix(" px"),
+                            )
+                            .changed();
+                        ui.end_row();
+
+                        ui.label("Monospace font size:");
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.settings.mono_font_size, 10.0..=22.0)
+                                    .suffix(" px"),
+                            )
+                            .changed();
+                        ui.end_row();
+
+                        ui.label("File list font:");
+                        ui.horizontal(|ui| {
+                            changed |= ui
+                                .radio_value(
+                                    &mut self.settings.list_font,
+                                    FontFamilyChoice::Proportional,
+                                    "Proportional",
+                                )
+                                .changed();
+                            changed |= ui
+                                .radio_value(
+                                    &mut self.settings.list_font,
+                                    FontFamilyChoice::Monospace,
+                                    "Monospace",
+                                )
+                                .changed();
+                        });
+                        ui.end_row();
+
+                        ui.label("Icon size:");
+                        changed |= ui
+                            .add(
+                                egui::Slider::new(&mut self.settings.icon_size, 12.0..=26.0)
+                                    .suffix(" px"),
+                            )
+                            .changed();
+                        ui.end_row();
+                    });
+
+                ui.separator();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Save & Close").clicked() {
+                        match self.settings.save() {
+                            Ok(()) => self.set_toast("Settings saved.", false),
+                            Err(e) => self.set_toast(e, true),
+                        }
+                        self.settings_open = false;
+                    }
+                    if ui.button("Reset Defaults").clicked() {
+                        self.settings = AppSettings::default();
+                        self.show_hidden = self.settings.show_hidden;
+                        changed = true;
+                    }
+                });
+            });
+
+        if changed {
+            self.theme_source = apply_settings(ctx, &self.settings);
+            let _ = self.settings.save();
+        }
+        if !open {
+            self.settings_open = false;
+        }
+    }
+
+    fn render_about_window(&mut self, ctx: &Context) {
+        if !self.about_open {
+            return;
+        }
+        let mut open = self.about_open;
+        egui::Window::new("About FileRift")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.heading(format!("FileRift v{}", env!("CARGO_PKG_VERSION")));
+                ui.label("Dual-pane file manager written in pure Rust (egui / eframe).");
+                ui.small("Inspired by Double Commander — Licensed under GPL-3.0-or-later.");
+                if let Some(src) = &self.theme_source {
+                    ui.small(format!("Detected theme palette: {src}"));
+                }
+            });
+        self.about_open = open;
+    }
 }
 
 impl eframe::App for FileRiftApp {
@@ -1470,6 +1971,10 @@ impl eframe::App for FileRiftApp {
         {
             self.toast = None;
         }
+
+        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
+            self.render_menu_bar(ctx, ui);
+        });
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             self.render_toolbar(ctx, ui);
@@ -1494,6 +1999,8 @@ impl eframe::App for FileRiftApp {
             self.refresh_both(true);
             self.set_toast(msg, false);
         }
+        self.render_settings_window(ctx);
+        self.render_about_window(ctx);
         self.render_modal(ctx);
 
         if let Some(toast) = &self.toast {
