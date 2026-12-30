@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.1.3`)
+## Current Features (`v0.1.4`)
 
 - **Dual-pane keyboard-first UI**: independent sortable panes (Name, Ext, Size, Modified), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Flat monochromatic vector icons**: crisp `egui::Painter` icons for toolbar actions and file types that automatically adapt to your active theme.
@@ -14,8 +14,11 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
   - Extract selected items or full archives to the opposite pane with `F5`.
   - Pack selected files/folders into `.zip`, `.tar.gz`, or `.7z` with `Alt+F5` (or the `Pack` toolbar button).
 - **Native `F3` Viewer & `Ctrl+Q` Quick Preview**:
-  - Print-ready paper-sheet rendering for `TXT`, `Markdown`, and `HTML` (headings, lists, blockquotes, code blocks, tables) with a `Print View` / `Raw Source` toggle.
-  - Native image viewer (`PNG`, `JPEG`, `GIF`, `WebP`) with `Fit`, `100%`, and zoom controls.
+  - Print-ready paper-sheet rendering for `TXT`, `Markdown`, `HTML`, `DOCX`, `ODT`, and legacy `DOC` (headings, lists, blockquotes, code blocks, tables) with `Paper Sheet` / `Raw Source` toggles.
+  - Native multi-sheet spreadsheet viewer for `XLS`, `XLSX`, `ODS`, and `CSV` (`calamine`) with sheet tabs and column/row headers.
+  - Print-ready multi-page `PDF` viewer (`Prev` / `Next` page, zoom `Fit` / `100%` / `+` / `-`, via `poppler`/`mutool` with text fallback).
+  - Native image viewer (`PNG`, `JPEG`, `GIF`, `WebP`) with zoom controls.
+  - Video preview (`MP4`, `MKV`, `WebM`, `AVI`, `MOV`) with metadata and interactive timeline scrubbing (`ffmpeg`/`ffprobe`).
   - Automatic hex dump view for binary files, and in-memory preview even for files inside `.zip`, `.tar.*`, and `.7z` archives.
 - **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
 
@@ -29,7 +32,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `Backspace` | Go to parent directory / exit archive |
 | `Space` / `Insert` | Toggle selection on current item |
 | `Ctrl+A` / `Esc` | Select all / Clear selection |
-| `F3` | Open Native Viewer (`TXT`, `MD`, `HTML`, images, hex dump) |
+| `F3` | Open Native Viewer (`TXT`, `MD`, `HTML`, `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, images, video, hex) |
 | `F4` | Open Built-in Editor *(Milestone 6)* |
 | `F5` | Copy to opposite pane (or Extract when inside an archive) |
 | `Alt+F5` | Pack selected items to `.zip`, `.tar.gz`, or `.7z` |
@@ -47,7 +50,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - [x] **Milestone 2**: File operations (`F5`–`F8`, `Shift+F6`), multi-selection, mounts, flat monochrome icons, Linux Qt6 theme palette
 - [x] **Milestone 3**: Native multi-format archive VFS browsing, extraction, and packing
 - [x] **Milestone 4**: `F3` Viewer & `Ctrl+Q` Quick Preview with print-style rendering for `TXT`, `MD`, `HTML`, and images (`GIF`, `JPEG`, `PNG`, `WebP`)
-- [ ] **Milestone 5**: Native `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, and Video preview/playback
+- [x] **Milestone 5**: Native `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, and Video preview/playback
 - [ ] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
 
 ## Building from Source
