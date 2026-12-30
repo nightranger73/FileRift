@@ -1,17 +1,82 @@
 :root {
+  color-scheme: light dark;
   --bg: #0f172a;
   --surface: #1e293b;
   --surface-alt: #162033;
+  --row-stripe: rgba(255, 255, 255, 0.02);
   --border: #334155;
   --accent: #38bdf8;
   --accent-dim: rgba(56, 189, 248, 0.18);
+  --cursor-text: #ffffff;
+  --cursor-icon: #ffffff;
   --selected-bg: rgba(251, 191, 36, 0.14);
+  --selected-cursor-bg: rgba(56, 189, 248, 0.28);
   --selected-text: #fde68a;
   --danger: #f87171;
+  --danger-bg: rgba(248, 113, 113, 0.16);
+  --danger-text: #fecaca;
   --text: #e2e8f0;
   --muted: #94a3b8;
   --icon-mono: #cbd5e1;
   --dir: #f1f5f9;
+  --backdrop: rgba(2, 6, 23, 0.72);
+  --shadow: rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #f1f5f9;
+    --surface: #e2e8f0;
+    --surface-alt: #ffffff;
+    --row-stripe: rgba(15, 23, 42, 0.025);
+    --border: #cbd5e1;
+    --accent: #0284c7;
+    --accent-dim: rgba(2, 132, 199, 0.15);
+    --cursor-text: #0f172a;
+    --cursor-icon: #0369a1;
+    --selected-bg: rgba(217, 119, 6, 0.14);
+    --selected-cursor-bg: rgba(2, 132, 199, 0.24);
+    --selected-text: #92400e;
+    --danger: #dc2626;
+    --danger-bg: rgba(220, 38, 38, 0.12);
+    --danger-text: #991b1b;
+    --text: #0f172a;
+    --muted: #475569;
+    --icon-mono: #334155;
+    --dir: #0f172a;
+    --backdrop: rgba(15, 23, 42, 0.42);
+    --shadow: rgba(15, 23, 42, 0.18);
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f1f5f9;
+  --surface: #e2e8f0;
+  --surface-alt: #ffffff;
+  --row-stripe: rgba(15, 23, 42, 0.025);
+  --border: #cbd5e1;
+  --accent: #0284c7;
+  --accent-dim: rgba(2, 132, 199, 0.15);
+  --cursor-text: #0f172a;
+  --cursor-icon: #0369a1;
+  --selected-bg: rgba(217, 119, 6, 0.14);
+  --selected-cursor-bg: rgba(2, 132, 199, 0.24);
+  --selected-text: #92400e;
+  --danger: #dc2626;
+  --danger-bg: rgba(220, 38, 38, 0.12);
+  --danger-text: #991b1b;
+  --text: #0f172a;
+  --muted: #475569;
+  --icon-mono: #334155;
+  --dir: #0f172a;
+  --backdrop: rgba(15, 23, 42, 0.42);
+  --shadow: rgba(15, 23, 42, 0.18);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * {
@@ -98,19 +163,19 @@ button.icon-btn {
 button.active-toggle {
   background: var(--accent-dim);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--cursor-text);
 }
 
 button.primary {
   background: var(--accent-dim);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--cursor-text);
 }
 
 button.danger {
-  background: rgba(248, 113, 113, 0.16);
+  background: var(--danger-bg);
   border-color: var(--danger);
-  color: #fecaca;
+  color: var(--danger-text);
 }
 
 .panes {
@@ -225,7 +290,7 @@ button.danger {
 }
 
 .file-table tbody tr:nth-child(even) {
-  background: rgba(255, 255, 255, 0.015);
+  background: var(--row-stripe);
 }
 
 .file-table tbody tr.selected {
@@ -239,15 +304,15 @@ button.danger {
 
 .file-table tbody tr.cursor {
   background: var(--accent-dim);
-  color: #fff;
+  color: var(--cursor-text);
 }
 
 .file-table tbody tr.cursor .icon {
-  color: #fff;
+  color: var(--cursor-icon);
 }
 
 .file-table tbody tr.selected.cursor {
-  background: rgba(56, 189, 248, 0.28);
+  background: var(--selected-cursor-bg);
   color: var(--selected-text);
 }
 
@@ -365,7 +430,7 @@ kbd {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(2, 6, 23, 0.72);
+  background: var(--backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -385,7 +450,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 20px 50px var(--shadow);
 }
 
 .modal h3 {
@@ -460,7 +525,7 @@ kbd {
 
 .toast.error {
   border-color: var(--danger);
-  color: #fecaca;
+  color: var(--danger-text);
 }
 
 .toast.hidden {
