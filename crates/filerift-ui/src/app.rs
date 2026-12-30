@@ -15,6 +15,7 @@ use filerift_core::{
 
 use crate::editor::{EditorAction, EditorState};
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
+use crate::search_ui::{SearchAction, SearchUiState};
 use crate::settings::{
     AppSettings, Bookmark, FontFamilyChoice, PaneColors, SessionState, ThemeChoice, apply_settings,
 };
@@ -333,6 +334,7 @@ pub struct FileRiftApp {
     f3_viewer_open: bool,
     f3_viewer: ViewerState,
     f4_editor: EditorState,
+    search_ui: SearchUiState,
     settings: AppSettings,
     settings_open: bool,
     about_open: bool,
@@ -380,6 +382,7 @@ impl FileRiftApp {
             f3_viewer_open: false,
             f3_viewer: ViewerState::default(),
             f4_editor: EditorState::default(),
+            search_ui: SearchUiState::default(),
             settings,
             settings_open: false,
             about_open: false,
@@ -709,8 +712,26 @@ impl FileRiftApp {
         }
     }
 
+    fn open_search_window(&mut self) {
+        let dir = if let Some((archive_path, _)) = split_archive_path(&self.pane(self.active).path)
+        {
+            archive_path
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "/".to_string())
+        } else {
+            self.pane(self.active).path.clone()
+        };
+        self.search_ui.open_for_dir(dir, self.show_hidden);
+    }
+
     fn handle_shortcuts(&mut self, ctx: &Context) {
-        if self.f4_editor.open || self.settings_open || self.about_open || self.hotlist_open {
+        if self.f4_editor.open
+            || self.search_ui.open
+            || self.settings_open
+            || self.about_open
+            || self.hotlist_open
+        {
             if self.settings_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.settings_open = false;
             }
@@ -750,6 +771,7 @@ impl FileRiftApp {
             f6,
             shift_f6,
             f7,
+            alt_f7,
             f8,
             shift_f8,
             ctrl_q,
@@ -782,7 +804,8 @@ impl FileRiftApp {
                 i.modifiers.alt && i.key_pressed(Key::F5),
                 !i.modifiers.shift && i.key_pressed(Key::F6),
                 i.modifiers.shift && i.key_pressed(Key::F6),
-                i.key_pressed(Key::F7),
+                !i.modifiers.alt && i.key_pressed(Key::F7),
+                i.modifiers.alt && i.key_pressed(Key::F7),
                 !i.modifiers.shift && (i.key_pressed(Key::F8) || i.key_pressed(Key::Delete)),
                 i.modifiers.shift && (i.key_pressed(Key::F8) || i.key_pressed(Key::Delete)),
                 ctrl && i.key_pressed(Key::Q),
@@ -882,7 +905,9 @@ impl FileRiftApp {
         } else if f6 {
             self.open_move_modal();
         }
-        if f7 {
+        if alt_f7 {
+            self.open_search_window();
+        } else if f7 {
             self.open_mkdir_modal();
         }
         if shift_f8 {
@@ -956,6 +981,10 @@ impl FileRiftApp {
                 if ui.button("New File... (Shift+F4)").clicked() {
                     ui.close_menu();
                     self.open_new_file_modal();
+                }
+                if ui.button("Find Files... (Alt+F7)").clicked() {
+                    ui.close_menu();
+                    self.open_search_window();
                 }
                 ui.separator();
                 if ui.button("Copy / Extract (F5)").clicked() {
@@ -1196,6 +1225,18 @@ impl FileRiftApp {
             .clicked()
             {
                 self.quick_view = !self.quick_view;
+            }
+
+            if icon_button(
+                ui,
+                IconKind::View,
+                "Find",
+                self.search_ui.open,
+                "Recursive File Search & Grep (Alt+F7)",
+            )
+            .clicked()
+            {
+                self.open_search_window();
             }
 
             if icon_button(
@@ -2703,6 +2744,35 @@ impl eframe::App for FileRiftApp {
         });
 
         self.render_f3_viewer_window(ctx);
+        match self.search_ui.render_window(ctx) {
+            SearchAction::None => {}
+            SearchAction::GoToFile {
+                parent_dir,
+                file_path,
+            } => {
+                let active = self.active;
+                self.search_ui.open = false;
+                self.navigate(active, parent_dir);
+                if let Some(pos) = self
+                    .pane(active)
+                    .visible_entries()
+                    .iter()
+                    .position(|e| e.path == file_path)
+                {
+                    self.pane_mut(active).cursor = pos;
+                }
+            }
+            SearchAction::ViewFile(path) => {
+                self.f3_viewer.clear();
+                self.f3_viewer.load_if_needed(ctx, &path, "f3_viewer");
+                self.f3_viewer_open = true;
+            }
+            SearchAction::EditFile(path) => {
+                if let Err(err) = self.f4_editor.open_file(std::path::Path::new(&path)) {
+                    self.set_toast(err, true);
+                }
+            }
+        }
         if let EditorAction::Saved(msg) = self.f4_editor.render_window(ctx) {
             self.quick_viewer.clear();
             self.refresh_both(true);
