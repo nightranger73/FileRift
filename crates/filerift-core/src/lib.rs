@@ -22,6 +22,7 @@ pub use model::{DirectoryListing, FileEntry, FileKind, SortField, SortOrder};
 pub use mounts::{MountPoint, list_mounts};
 pub use office::SheetData;
 pub use ops::{
-    OpSummary, copy_entries, create_directory, delete_entries, move_entries, rename_entry,
+    OpSummary, copy_entries, create_directory, create_file, delete_entries, move_entries,
+    open_with_system, rename_entry, trash_entries,
 };
 pub use preview::{DocBlock, DocSpan, ImagePreview, PreviewContent, PreviewData, load_preview};
