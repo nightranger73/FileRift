@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.1.1`)
+## Current Features (`v0.1.2`)
 
 - **Dual-pane keyboard-first UI**: independent sortable panes (Name, Ext, Size, Modified), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Flat monochromatic vector icons**: crisp `egui::Painter` icons for toolbar actions and file types that automatically adapt to your active theme.
