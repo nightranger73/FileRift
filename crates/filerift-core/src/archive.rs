@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 use bzip2::read::BzDecoder;
 use chrono::{DateTime, Utc};
@@ -28,12 +29,14 @@ pub enum ArchiveFormat {
     TarXz,
     TarZst,
     SevenZ,
+    Rar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackFormat {
     Zip,
     TarGz,
+    SevenZ,
 }
 
 impl PackFormat {
@@ -41,6 +44,7 @@ impl PackFormat {
         match self {
             Self::Zip => "zip",
             Self::TarGz => "tar.gz",
+            Self::SevenZ => "7z",
         }
     }
 }
@@ -79,6 +83,9 @@ pub fn detect_archive_format(path: &Path) -> Option<ArchiveFormat> {
     }
     if lower.ends_with(".7z") {
         return Some(ArchiveFormat::SevenZ);
+    }
+    if lower.ends_with(".rar") {
+        return Some(ArchiveFormat::Rar);
     }
     None
 }
@@ -161,6 +168,7 @@ fn read_all_raw_entries(archive_path: &Path) -> CoreResult<Vec<RawEntry>> {
             read_tar_entries(decoder)
         }
         ArchiveFormat::SevenZ => read_7z_entries(archive_path),
+        ArchiveFormat::Rar => read_rar_entries(archive_path),
     }
 }
 
@@ -250,6 +258,135 @@ fn read_7z_entries(archive_path: &Path) -> CoreResult<Vec<RawEntry>> {
         });
     }
     Ok(out)
+}
+
+fn read_rar_entries(archive_path: &Path) -> CoreResult<Vec<RawEntry>> {
+    // 1. Prefer `7z l -slt` (structured output with sizes, dirs, timestamps)
+    if let Ok(output) = Command::new("7z")
+        .args(["l", "-slt"])
+        .arg(archive_path)
+        .output()
+        && output.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Ok(parse_7z_slt_output(&stdout));
+    }
+
+    // 2. Fallback to `unrar lb`
+    if let Ok(output) = Command::new("unrar").arg("lb").arg(archive_path).output()
+        && output.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Ok(parse_plain_archive_lines(&stdout));
+    }
+
+    // 3. Fallback to `bsdtar -tf`
+    if let Ok(output) = Command::new("bsdtar").arg("-tf").arg(archive_path).output()
+        && output.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Ok(parse_plain_archive_lines(&stdout));
+    }
+
+    Err(CoreError::Archive(
+        "RAR support requires `7z`, `unrar`, or `bsdtar` installed on your system.".to_string(),
+    ))
+}
+
+fn parse_7z_slt_output(stdout: &str) -> Vec<RawEntry> {
+    let mut out = Vec::new();
+    let mut in_entries = false;
+    let mut cur_path: Option<String> = None;
+    let mut cur_is_dir = false;
+    let mut cur_size = 0u64;
+    let mut cur_mod: Option<String> = None;
+
+    let flush = |out: &mut Vec<RawEntry>,
+                 cur_path: &mut Option<String>,
+                 cur_is_dir: &mut bool,
+                 cur_size: &mut u64,
+                 cur_mod: &mut Option<String>| {
+        if let Some(p) = cur_path.take() {
+            let norm = normalize_internal_path(&p);
+            if !norm.is_empty() {
+                out.push(RawEntry {
+                    path: norm,
+                    is_dir: *cur_is_dir,
+                    size: *cur_size,
+                    modified_iso: cur_mod.take(),
+                });
+            }
+        }
+        *cur_is_dir = false;
+        *cur_size = 0;
+        *cur_mod = None;
+    };
+
+    for raw_line in stdout.lines() {
+        let line = raw_line.trim();
+        if line == "----------" {
+            in_entries = true;
+            continue;
+        }
+        if !in_entries {
+            continue;
+        }
+        if line.is_empty() {
+            flush(
+                &mut out,
+                &mut cur_path,
+                &mut cur_is_dir,
+                &mut cur_size,
+                &mut cur_mod,
+            );
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(" = ") {
+            match k.trim() {
+                "Path" => cur_path = Some(v.trim().to_string()),
+                "Folder" => cur_is_dir = v.trim() == "+",
+                "Size" => cur_size = v.trim().parse().unwrap_or(0),
+                "Modified" => {
+                    let trimmed = v.trim();
+                    if trimmed.len() >= 16 {
+                        cur_mod = Some(trimmed[..16].to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    flush(
+        &mut out,
+        &mut cur_path,
+        &mut cur_is_dir,
+        &mut cur_size,
+        &mut cur_mod,
+    );
+    out
+}
+
+fn parse_plain_archive_lines(stdout: &str) -> Vec<RawEntry> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let raw = line.trim();
+            if raw.is_empty() {
+                return None;
+            }
+            let is_dir = raw.ends_with('/') || raw.ends_with('\\');
+            let norm = normalize_internal_path(raw);
+            if norm.is_empty() {
+                return None;
+            }
+            Some(RawEntry {
+                path: norm,
+                is_dir,
+                size: 0,
+                modified_iso: None,
+            })
+        })
+        .collect()
 }
 
 pub fn list_archive_directory(
@@ -481,6 +618,7 @@ pub fn extract_archive_entries(
             extract_tar(decoder, &selected, dest_dir, overwrite)
         }
         ArchiveFormat::SevenZ => extract_7z(archive_path, &selected, dest_dir, overwrite),
+        ArchiveFormat::Rar => extract_rar(archive_path, &selected, dest_dir, overwrite),
     }
 }
 
@@ -617,6 +755,87 @@ fn extract_7z(
     Ok(OpSummary { processed, bytes })
 }
 
+fn extract_rar(
+    archive_path: &Path,
+    selected: &[String],
+    dest_dir: &Path,
+    overwrite: bool,
+) -> CoreResult<OpSummary> {
+    // 1. Prefer `7z x`
+    let mut cmd_7z = Command::new("7z");
+    cmd_7z.arg("x");
+    cmd_7z.arg(if overwrite { "-aoa" } else { "-aos" });
+    cmd_7z.arg(format!("-o{}", dest_dir.display()));
+    cmd_7z.arg(archive_path);
+    for item in selected {
+        cmd_7z.arg(item);
+    }
+    if let Ok(output) = cmd_7z.output() {
+        if output.status.success() {
+            return Ok(OpSummary {
+                processed: selected.len().max(1),
+                bytes: 0,
+            });
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(CoreError::Archive(format!("7z failed: {}", stderr.trim())));
+    }
+
+    // 2. Fallback to `unrar x`
+    let mut cmd_unrar = Command::new("unrar");
+    cmd_unrar.arg("x");
+    cmd_unrar.arg(if overwrite { "-o+" } else { "-o-" });
+    cmd_unrar.arg(archive_path);
+    for item in selected {
+        cmd_unrar.arg(item);
+    }
+    cmd_unrar.arg(dest_dir);
+    if let Ok(output) = cmd_unrar.output() {
+        if output.status.success() {
+            return Ok(OpSummary {
+                processed: selected.len().max(1),
+                bytes: 0,
+            });
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(CoreError::Archive(format!(
+            "unrar failed: {}",
+            stderr.trim()
+        )));
+    }
+
+    // 3. Fallback to `bsdtar -xf`
+    let mut cmd_bsdtar = Command::new("bsdtar");
+    cmd_bsdtar
+        .arg("-xf")
+        .arg(archive_path)
+        .arg("-C")
+        .arg(dest_dir);
+    if !overwrite {
+        cmd_bsdtar.arg("-k");
+    }
+    for item in selected {
+        cmd_bsdtar.arg(item);
+    }
+    if let Ok(output) = cmd_bsdtar.output() {
+        if output.status.success() {
+            return Ok(OpSummary {
+                processed: selected.len().max(1),
+                bytes: 0,
+            });
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(CoreError::Archive(format!(
+            "bsdtar failed: {}",
+            stderr.trim()
+        )));
+    }
+
+    Err(CoreError::Archive(
+        "RAR extraction requires `7z`, `unrar`, or `bsdtar` installed on your system.".to_string(),
+    ))
+}
+
 pub fn create_archive(
     sources: &[PathBuf],
     output_path: &Path,
@@ -632,6 +851,7 @@ pub fn create_archive(
     match format {
         PackFormat::Zip => pack_zip(sources, output_path),
         PackFormat::TarGz => pack_tar_gz(sources, output_path),
+        PackFormat::SevenZ => pack_7z(sources, output_path),
     }
 }
 
@@ -708,6 +928,58 @@ fn pack_tar_gz(sources: &[PathBuf], output_path: &Path) -> CoreResult<OpSummary>
     Ok(OpSummary { processed, bytes })
 }
 
+fn pack_7z(sources: &[PathBuf], output_path: &Path) -> CoreResult<OpSummary> {
+    let mut writer = sevenz_rust::SevenZWriter::create(output_path)
+        .map_err(|e| CoreError::Archive(e.to_string()))?;
+    let mut processed = 0usize;
+    let mut bytes = 0u64;
+
+    for src in sources {
+        let base_name = src
+            .file_name()
+            .ok_or_else(|| CoreError::InvalidName(src.display().to_string()))?
+            .to_string_lossy()
+            .into_owned();
+        append_7z_recursive(&mut writer, src, &base_name, &mut processed, &mut bytes)?;
+    }
+
+    writer
+        .finish()
+        .map_err(|e| CoreError::Archive(e.to_string()))?;
+    Ok(OpSummary { processed, bytes })
+}
+
+fn append_7z_recursive<W: Write + io::Seek>(
+    writer: &mut sevenz_rust::SevenZWriter<W>,
+    src: &Path,
+    rel: &str,
+    processed: &mut usize,
+    bytes: &mut u64,
+) -> CoreResult<()> {
+    if src.is_dir() {
+        let entry = sevenz_rust::SevenZArchiveEntry::from_path(src, rel.to_string());
+        writer
+            .push_archive_entry(entry, None::<File>)
+            .map_err(|e| CoreError::Archive(e.to_string()))?;
+        for child in fs::read_dir(src)? {
+            let child = child?;
+            let child_name = child.file_name().to_string_lossy().into_owned();
+            let child_rel = format!("{rel}/{child_name}");
+            append_7z_recursive(writer, &child.path(), &child_rel, processed, bytes)?;
+        }
+    } else {
+        let entry = sevenz_rust::SevenZArchiveEntry::from_path(src, rel.to_string());
+        let file = File::open(src)?;
+        let len = file.metadata()?.len();
+        writer
+            .push_archive_entry(entry, Some(file))
+            .map_err(|e| CoreError::Archive(e.to_string()))?;
+        *bytes += len;
+        *processed += 1;
+    }
+    Ok(())
+}
+
 fn append_tar_recursive<W: Write>(
     builder: &mut tar::Builder<W>,
     src: &Path,
@@ -762,6 +1034,7 @@ mod tests {
         for (filename, fmt) in [
             ("bundle.zip", PackFormat::Zip),
             ("bundle.tar.gz", PackFormat::TarGz),
+            ("bundle.7z", PackFormat::SevenZ),
         ] {
             let archive_path = root.join(filename);
             let packed =
@@ -803,5 +1076,30 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_7z_slt_rar_listing() {
+        let sample = r#"
+7-Zip 24.08
+----------
+Path = docs
+Folder = +
+Size = 0
+Modified = 2026-12-30 19:00:00
+
+Path = docs/readme.md
+Folder = -
+Size = 42
+Modified = 2026-12-30 19:15:22
+"#;
+        let entries = parse_7z_slt_output(sample);
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[0].path, "docs");
+        assert!(!entries[1].is_dir);
+        assert_eq!(entries[1].path, "docs/readme.md");
+        assert_eq!(entries[1].size, 42);
+        assert_eq!(entries[1].modified_iso.as_deref(), Some("2026-12-30 19:15"));
     }
 }
