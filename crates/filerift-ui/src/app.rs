@@ -1378,41 +1378,52 @@ impl FileRiftApp {
 
             ui.add_space(4.0);
 
-            // 3. Column headers
-            let avail_w = ui.available_width();
-            let ext_w = 56.0;
-            let size_w = 78.0;
-            let date_w = 112.0;
-            let name_w = (avail_w - ext_w - size_w - date_w - 24.0).max(120.0);
+            // 3. Column headers (aligned strictly within client width)
+            let total_w = (ui.available_width() - 14.0).max(200.0);
+            let (name_w, ext_w, size_w, date_w, attr_w) = compute_column_widths(total_w);
 
             let mut sort_clicked: Option<SortField> = None;
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 let sf = self.pane(id).sort_field;
                 let so = self.pane(id).sort_order;
                 let arrow = match so {
                     SortOrder::Asc => " ▲",
                     SortOrder::Desc => " ▼",
                 };
-                let mut header_btn = |label: &str, field: SortField, width: f32| {
-                    let text = if sf == field {
-                        format!("{label}{arrow}")
-                    } else {
-                        label.to_string()
+                let mut header_btn =
+                    |label: &str, field: Option<SortField>, width: f32, align: Align| {
+                        let text = match field {
+                            Some(f) if sf == f => format!("{label}{arrow}"),
+                            _ => label.to_string(),
+                        };
+                        let layout = if align == Align::RIGHT {
+                            Layout::right_to_left(Align::Center)
+                        } else {
+                            Layout::left_to_right(Align::Center)
+                        };
+                        ui.allocate_ui_with_layout(vec2(width, 20.0), layout, |ui| {
+                            ui.add_space(4.0);
+                            if let Some(f) = field {
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new(text).strong().small())
+                                            .frame(false),
+                                    )
+                                    .clicked()
+                                {
+                                    sort_clicked = Some(f);
+                                }
+                            } else {
+                                ui.label(RichText::new(text).strong().small());
+                            }
+                        });
                     };
-                    if ui
-                        .add_sized(
-                            [width, 20.0],
-                            egui::Button::new(RichText::new(text).strong().small()).frame(false),
-                        )
-                        .clicked()
-                    {
-                        sort_clicked = Some(field);
-                    }
-                };
-                header_btn("Name", SortField::Name, name_w);
-                header_btn("Ext", SortField::Extension, ext_w);
-                header_btn("Size", SortField::Size, size_w);
-                header_btn("Modified", SortField::Modified, date_w);
+                header_btn("Name", Some(SortField::Name), name_w, Align::LEFT);
+                header_btn("Ext", Some(SortField::Extension), ext_w, Align::LEFT);
+                header_btn("Size", Some(SortField::Size), size_w, Align::RIGHT);
+                header_btn("Modified", Some(SortField::Modified), date_w, Align::LEFT);
+                header_btn("Attr", None, attr_w, Align::LEFT);
             });
             ui.separator();
 
@@ -1476,8 +1487,8 @@ impl FileRiftApp {
                         let is_cursor = idx == cursor;
                         let is_selected = selected.contains(&entry.path);
 
-                        let (row_rect, row_resp) = ui
-                            .allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                        let (row_rect, row_resp) =
+                            ui.allocate_exact_size(vec2(total_w, row_h), Sense::click());
 
                         if is_cursor {
                             ui.painter()
@@ -1509,57 +1520,110 @@ impl FileRiftApp {
                                 .max_rect(row_rect)
                                 .layout(Layout::left_to_right(Align::Center)),
                         );
-                        row_ui.add_space(4.0);
-                        draw_icon(
-                            &mut row_ui,
-                            IconKind::for_file(entry.kind, entry.is_parent, entry.is_symlink),
-                            icon_size,
-                            fg,
-                        );
-                        row_ui.add_space(4.0);
+                        row_ui.spacing_mut().item_spacing.x = 0.0;
 
-                        let mut name_text = RichText::new(&entry.name)
-                            .font(FontId::new(font_size, list_family.clone()))
-                            .color(fg);
-                        if entry.is_dir {
-                            name_text = name_text.strong();
-                        }
-                        row_ui.add_sized(
-                            [(name_w - icon_size - 8.0).max(60.0), row_h],
-                            egui::Label::new(name_text).truncate().selectable(false),
+                        // Name column (left-aligned, icon + name)
+                        row_ui.allocate_ui_with_layout(
+                            vec2(name_w, row_h),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add_space(4.0);
+                                draw_icon(
+                                    ui,
+                                    IconKind::for_file(
+                                        entry.kind,
+                                        entry.is_parent,
+                                        entry.is_symlink,
+                                    ),
+                                    icon_size,
+                                    fg,
+                                );
+                                ui.add_space(5.0);
+                                let mut name_text = RichText::new(&entry.name)
+                                    .font(FontId::new(font_size, list_family.clone()))
+                                    .color(fg);
+                                if entry.is_dir {
+                                    name_text = name_text.strong();
+                                }
+                                ui.add(egui::Label::new(name_text).truncate().selectable(false));
+                            },
                         );
 
-                        row_ui.add_sized(
-                            [ext_w, row_h],
-                            egui::Label::new(
-                                RichText::new(entry.extension.as_deref().unwrap_or(""))
-                                    .color(muted),
-                            )
-                            .truncate()
-                            .selectable(false),
+                        // Extension column (left-aligned)
+                        row_ui.allocate_ui_with_layout(
+                            vec2(ext_w, row_h),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(entry.extension.as_deref().unwrap_or(""))
+                                            .small()
+                                            .color(muted),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
+                            },
                         );
 
+                        // Size column (right-aligned)
                         let size_str = if entry.is_dir {
                             "<DIR>".to_string()
                         } else {
                             format_bytes(entry.size)
                         };
-                        row_ui.add_sized(
-                            [size_w, row_h],
-                            egui::Label::new(RichText::new(size_str).monospace().color(fg))
-                                .truncate()
-                                .selectable(false),
+                        row_ui.allocate_ui_with_layout(
+                            vec2(size_w, row_h),
+                            Layout::right_to_left(Align::Center),
+                            |ui| {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(size_str).small().monospace().color(fg),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
+                            },
                         );
 
-                        row_ui.add_sized(
-                            [date_w, row_h],
-                            egui::Label::new(
-                                RichText::new(entry.modified_iso.as_deref().unwrap_or(""))
-                                    .monospace()
-                                    .color(muted),
-                            )
-                            .truncate()
-                            .selectable(false),
+                        // Modified column (left-aligned)
+                        row_ui.allocate_ui_with_layout(
+                            vec2(date_w, row_h),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(entry.modified_iso.as_deref().unwrap_or(""))
+                                            .small()
+                                            .monospace()
+                                            .color(muted),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
+                            },
+                        );
+
+                        // Attributes column (left-aligned)
+                        row_ui.allocate_ui_with_layout(
+                            vec2(attr_w, row_h),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&entry.attributes)
+                                            .small()
+                                            .monospace()
+                                            .color(muted),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
+                            },
                         );
 
                         if row_resp.double_clicked() {
@@ -2378,4 +2442,25 @@ impl eframe::App for FileRiftApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session();
     }
+}
+
+/// Compute exact column widths that strictly sum to `total_w` (never overflowing client width).
+fn compute_column_widths(total_w: f32) -> (f32, f32, f32, f32, f32) {
+    let mut ext_w = 48.0_f32;
+    let mut size_w = 68.0_f32;
+    let mut date_w = 108.0_f32;
+    let mut attr_w = 76.0_f32;
+
+    let min_name_w = (total_w * 0.34).max(110.0);
+    let fixed = ext_w + size_w + date_w + attr_w;
+    if total_w - fixed < min_name_w {
+        let avail_for_fixed = (total_w - min_name_w).max(60.0);
+        let scale = avail_for_fixed / fixed;
+        ext_w = (ext_w * scale).floor();
+        size_w = (size_w * scale).floor();
+        date_w = (date_w * scale).floor();
+        attr_w = (attr_w * scale).floor();
+    }
+    let name_w = (total_w - ext_w - size_w - date_w - attr_w).max(40.0);
+    (name_w, ext_w, size_w, date_w, attr_w)
 }
