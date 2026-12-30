@@ -48,6 +48,15 @@ export const toolbarIcons = {
   edit: wrap(
     '<path d="M10.9 2.5 13.5 5.1 5.6 13H3v-2.6l7.9-7.9Z"/>',
   ),
+  sun: wrap(
+    '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.4"/><path d="M8 12.8v1.4"/><path d="M1.8 8h1.4"/><path d="M12.8 8h1.4"/><path d="M3.6 3.6l1 1"/><path d="M11.4 11.4l1 1"/><path d="M12.4 3.6l-1 1"/><path d="M4.6 11.4l-1 1"/>',
+  ),
+  moon: wrap(
+    '<path d="M12.8 9.8A5.2 5.2 0 1 1 6.2 3.2a4.3 4.3 0 0 0 6.6 6.6Z"/>',
+  ),
+  themeAuto: wrap(
+    '<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11Z" fill="currentColor" stroke="none"/>',
+  ),
 };
 
 const fileIcons: Record<string, string> = {
