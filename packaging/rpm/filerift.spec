@@ -1,5 +1,5 @@
 Name:           filerift
-Version:        %{?version}%{!?version:0.1.4}
+Version:        %{?version}%{!?version:0.2.0}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -47,6 +47,10 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Wed Dec 30 2026 nightranger73 - 0.2.0-1
+- Add multi-tabs per pane, menu bar, and persistent Preferences window
+- Add Quick Filter (/), navigation history (Alt+Left/Right), Directory Hotlist (Ctrl+D), and session restore
+
 * Wed Dec 30 2026 nightranger73 - 0.1.4-1
 - Add native DOCX, ODT, DOC, XLS/XLSX/ODS, PDF, and Video preview in F3 Viewer and Ctrl+Q Quick Preview
 - Add built-in F4 Editor with syntax highlighting, line numbers, Ctrl+F Find/Replace, and Ctrl+S Save
