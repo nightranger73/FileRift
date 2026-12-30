@@ -20,3 +20,6 @@ zstd.workspace = true
 sevenz-rust.workspace = true
 pulldown-cmark.workspace = true
 image.workspace = true
+calamine.workspace = true
+quick-xml.workspace = true
+cfb.workspace = true
