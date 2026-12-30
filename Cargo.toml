@@ -7,7 +7,7 @@ members = [
 default-members = ["crates/filerift-ui"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/nightranger73/FileRift"
@@ -28,3 +28,6 @@ zstd = "0.13"
 sevenz-rust = "0.6"
 pulldown-cmark = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+calamine = "0.41"
+quick-xml = "0.37"
+cfb = "0.10"
