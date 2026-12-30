@@ -5,6 +5,7 @@ import "./styles.css";
 type PaneId = "left" | "right";
 type SortField = "name" | "extension" | "size" | "modified";
 type SortOrder = "asc" | "desc";
+type ThemeMode = "system" | "light" | "dark";
 
 interface FileEntry {
   name: string;
@@ -51,6 +52,7 @@ const state: {
   active: PaneId;
   showHidden: boolean;
   quickView: boolean;
+  theme: ThemeMode;
   mounts: MountPoint[];
   modalOpen: boolean;
   panes: Record<PaneId, PaneState>;
@@ -58,6 +60,7 @@ const state: {
   active: "left",
   showHidden: false,
   quickView: false,
+  theme: "system",
   mounts: [],
   modalOpen: false,
   panes: {
@@ -199,6 +202,34 @@ async function refreshBothPanes(): Promise<void> {
     loadPane("left", state.panes.left.path, true),
     loadPane("right", state.panes.right.path, true),
   ]);
+}
+
+function applyTheme(mode: ThemeMode): void {
+  state.theme = mode;
+  const root = document.documentElement;
+  if (mode === "system") {
+    root.removeAttribute("data-theme");
+  } else {
+    root.setAttribute("data-theme", mode);
+  }
+  try {
+    localStorage.setItem("filerift-theme", mode);
+  } catch {
+    // ignore storage errors
+  }
+  renderThemeButton();
+}
+
+function renderThemeButton(): void {
+  const btn = document.getElementById("btn-theme");
+  if (!btn) return;
+  if (state.theme === "light") {
+    btn.innerHTML = `${toolbarIcons.sun}<span>Light</span>`;
+  } else if (state.theme === "dark") {
+    btn.innerHTML = `${toolbarIcons.moon}<span>Dark</span>`;
+  } else {
+    btn.innerHTML = `${toolbarIcons.themeAuto}<span>System</span>`;
+  }
 }
 
 function renderStaticIcons(): void {
@@ -593,6 +624,11 @@ function bindEvents(): void {
     state.quickView = !state.quickView;
     renderAll();
   });
+  document.getElementById("btn-theme")?.addEventListener("click", () => {
+    const next: ThemeMode =
+      state.theme === "system" ? "light" : state.theme === "light" ? "dark" : "system";
+    applyTheme(next);
+  });
 
   document.getElementById("fn-copy")?.addEventListener("click", promptCopy);
   document.getElementById("fn-move")?.addEventListener("click", promptMove);
@@ -715,6 +751,8 @@ function bindEvents(): void {
 }
 
 async function init(): Promise<void> {
+  const savedTheme = localStorage.getItem("filerift-theme") as ThemeMode | null;
+  applyTheme(savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system");
   renderStaticIcons();
   bindEvents();
   const [startDir, mounts] = await Promise.all([
