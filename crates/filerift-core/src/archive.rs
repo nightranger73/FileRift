@@ -435,6 +435,7 @@ pub fn list_archive_directory(
                     is_hidden: dir_name.starts_with('.'),
                     size: 0,
                     modified_iso: None,
+                    attributes: "drwxr-xr-x".to_string(),
                     extension: None,
                     kind: FileKind::Directory,
                 });
@@ -465,6 +466,11 @@ pub fn list_archive_directory(
                     is_hidden: rest.starts_with('.'),
                     size: if raw.is_dir { 0 } else { raw.size },
                     modified_iso: raw.modified_iso,
+                    attributes: if raw.is_dir {
+                        "drwxr-xr-x".to_string()
+                    } else {
+                        "-rw-r--r--".to_string()
+                    },
                     extension,
                     kind,
                 },
@@ -537,6 +543,7 @@ pub fn list_archive_directory(
         is_hidden: false,
         size: 0,
         modified_iso: None,
+        attributes: String::new(),
         extension: None,
         kind: FileKind::Directory,
     });
