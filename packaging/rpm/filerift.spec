@@ -49,6 +49,7 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %changelog
 * Wed Dec 30 2026 nightranger73 - 0.1.4-1
 - Add native DOCX, ODT, DOC, XLS/XLSX/ODS, PDF, and Video preview in F3 Viewer and Ctrl+Q Quick Preview
+- Add built-in F4 Editor with syntax highlighting, line numbers, Ctrl+F Find/Replace, and Ctrl+S Save
 
 * Wed Dec 30 2026 nightranger73 - 0.1.3-1
 - Add native F3 Viewer and Ctrl+Q Quick Preview with print-ready TXT, MD, HTML, and image rendering
