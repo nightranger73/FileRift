@@ -1,3 +1,74 @@
 # FileRift
-Dual Pane file manager with file viewer and editor and archive support
 
+A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
+
+## Current Features (`v0.1.1`)
+
+- **Dual-pane keyboard-first UI**: independent sortable panes (Name, Ext, Size, Modified), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
+- **Flat monochromatic vector icons**: crisp `egui::Painter` icons for toolbar actions and file types that automatically adapt to your active theme.
+- **Native system & Linux Qt6 theme integration**: automatically reads your active Qt6 color scheme (`qt6ct`, `kdeglobals`, `Kvantum`) with automatic light/dark detection, plus a manual `System` / `Light` / `Dark` switcher.
+- **Full file operations & multi-selection**: `Space`/`Insert`/`Ctrl+Click`/`Ctrl+A` multi-selection, `F5` Copy, `F6` Move, `Shift+F6` Rename, `F7` MkDir, `F8`/`Delete` Delete.
+- **Magic-byte + extension file detection**: identifies PDF, images (`PNG`, `JPEG`, `GIF`, `WebP`), video, archives, Office/OpenDocument (`DOC`, `DOCX`, `XLS`, `XLSX`, `ODT`, `ODS`), HTML, Markdown, and plain text.
+- **Native multi-format Archive VFS**:
+  - Browse inside `.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, and `.7z` archives like regular directories (`Enter` to enter, `Backspace` / `..` to exit).
+  - Extract selected items or full archives to the opposite pane with `F5`.
+  - Pack selected files/folders into `.zip` or `.tar.gz` with `Alt+F5` (or the `Pack` toolbar button).
+- **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Tab` | Switch active pane |
+| `ArrowUp` / `ArrowDown` | Move cursor |
+| `Enter` / Double-click | Open directory or enter archive VFS |
+| `Backspace` | Go to parent directory / exit archive |
+| `Space` / `Insert` | Toggle selection on current item |
+| `Ctrl+A` / `Esc` | Select all / Clear selection |
+| `F3` | Open Native Viewer *(Milestone 4–5)* |
+| `F4` | Open Built-in Editor *(Milestone 6)* |
+| `F5` | Copy to opposite pane (or Extract when inside an archive) |
+| `Alt+F5` | Pack selected items to `.zip` or `.tar.gz` |
+| `F6` / `Shift+F6` | Move to opposite pane / Rename in place |
+| `F7` | Create new directory |
+| `F8` / `Delete` | Delete selected item(s) |
+| `Ctrl+Q` | Toggle Quick Preview in opposite pane |
+| `Ctrl+H` | Toggle hidden files |
+| `Ctrl+R` | Refresh active pane |
+| `Ctrl+U` | Swap left and right panes |
+
+## Roadmap
+
+- [x] **Milestone 1**: Cargo workspace, magic-byte file detection, CI/packaging workflows
+- [x] **Milestone 2**: File operations (`F5`–`F8`, `Shift+F6`), multi-selection, mounts, flat monochrome icons, Linux Qt6 theme palette
+- [x] **Milestone 3**: Native multi-format archive VFS browsing, extraction, and packing
+- [ ] **Milestone 4**: `F3` Viewer & `Ctrl+Q` Quick Preview with print-style rendering for `TXT`, `MD`, `HTML`, and images (`GIF`, `JPEG`, `PNG`, `WebP`)
+- [ ] **Milestone 5**: Native `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, and Video preview/playback
+- [ ] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
+
+## Building from Source
+
+### Requirements
+- Rust toolchain (`cargo`, `rustc`)
+- On Linux: OpenGL / Wayland / X11 development libraries (`libxkbcommon`, `wayland`, `libglvnd`, `libx11`)
+
+### Run locally
+```bash
+cargo run --release
+```
+
+### Run tests
+```bash
+cargo test --workspace
+```
+
+### Packaging
+- **Arch Linux**: `cd packaging/arch && makepkg -si`
+- **Debian / Ubuntu (`.deb`)**: `cargo install cargo-deb && cargo build --release -p filerift-ui && cargo deb -p filerift-ui --no-build`
+- **Fedora / openSUSE (`.rpm`)**: see [packaging/rpm/filerift.spec](packaging/rpm/filerift.spec)
+- **Windows (NSIS `.exe`)**: see [packaging/windows/filerift.nsi](packaging/windows/filerift.nsi)
+- **Automated releases**: push a `v*` tag to trigger [.github/workflows/release.yml](.github/workflows/release.yml)
+
+## License
+
+GNU General Public License v3.0 — see [LICENSE](LICENSE).
