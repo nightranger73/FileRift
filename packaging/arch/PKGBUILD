@@ -10,6 +10,8 @@ depends=('libxkbcommon' 'wayland' 'libglvnd' 'libx11')
 makedepends=('cargo' 'git')
 optdepends=(
   'ffmpeg: extended video format decoding in Viewer/Quick Preview'
+  'p7zip: RAR archive browsing and extraction fallback'
+  'unrar: alternative RAR archive browsing and extraction fallback'
 )
 source=("${pkgname}-${pkgver}::git+file://${PWD}/../..")
 sha256sums=('SKIP')
