@@ -1,9 +1,14 @@
+use std::path::Path;
+
 use egui::text::LayoutJob;
 use egui::{
     Color32, ColorImage, Context, FontFamily, FontId, Frame, Margin, RichText, ScrollArea, Stroke,
     TextFormat, TextureHandle, TextureOptions, Ui, vec2,
 };
-use filerift_core::{DocBlock, DocSpan, PreviewContent, PreviewData, load_preview};
+use filerift_core::{
+    DocBlock, DocSpan, ImagePreview, PreviewContent, PreviewData, SheetData, load_pdf_preview,
+    load_preview, load_video_preview,
+};
 
 use crate::icons::format_bytes;
 
@@ -21,6 +26,8 @@ pub struct ViewerState {
     pub print_page: bool,
     pub show_raw: bool,
     pub zoom: ImageZoom,
+    pub active_sheet: usize,
+    pub video_seek_secs: f64,
 }
 
 impl Default for ViewerState {
@@ -33,11 +40,21 @@ impl Default for ViewerState {
             print_page: true,
             show_raw: false,
             zoom: ImageZoom::Fit,
+            active_sheet: 0,
+            video_seek_secs: 1.0,
         }
     }
 }
 
 impl ViewerState {
+    fn upload_image_texture(ctx: &Context, texture_id: &str, img: &ImagePreview) -> TextureHandle {
+        let color_img = ColorImage::from_rgba_unmultiplied(
+            [img.width as usize, img.height as usize],
+            &img.rgba,
+        );
+        ctx.load_texture(texture_id, color_img, TextureOptions::LINEAR)
+    }
+
     pub fn load_if_needed(&mut self, ctx: &Context, path: &str, texture_id: &str) {
         if self.current_path.as_deref() == Some(path) {
             return;
@@ -48,25 +65,81 @@ impl ViewerState {
         self.texture = None;
         self.show_raw = false;
         self.zoom = ImageZoom::Fit;
+        self.active_sheet = 0;
+        self.video_seek_secs = 1.0;
 
         match load_preview(path) {
             Ok(preview) => {
-                if let PreviewContent::Image(ref img) = preview.content {
-                    let color_img = ColorImage::from_rgba_unmultiplied(
-                        [img.width as usize, img.height as usize],
-                        &img.rgba,
-                    );
-                    let handle = ctx.load_texture(
-                        format!("{texture_id}:{path}"),
-                        color_img,
-                        TextureOptions::LINEAR,
-                    );
-                    self.texture = Some(handle);
+                match &preview.content {
+                    PreviewContent::Image(img) => {
+                        self.texture = Some(Self::upload_image_texture(
+                            ctx,
+                            &format!("{texture_id}:{path}"),
+                            img,
+                        ));
+                    }
+                    PreviewContent::Pdf(pdf) => {
+                        if let Some(img) = &pdf.page_image {
+                            self.texture = Some(Self::upload_image_texture(
+                                ctx,
+                                &format!("{texture_id}:pdf:{path}:{}", pdf.current_page),
+                                img,
+                            ));
+                        }
+                    }
+                    PreviewContent::Video(vid) => {
+                        self.video_seek_secs = vid.current_secs;
+                        if let Some(img) = &vid.frame {
+                            self.texture = Some(Self::upload_image_texture(
+                                ctx,
+                                &format!("{texture_id}:vid:{path}"),
+                                img,
+                            ));
+                        }
+                    }
+                    _ => {}
                 }
                 self.data = Some(preview);
             }
             Err(err) => {
                 self.error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn reload_pdf_page(&mut self, ctx: &Context, id_salt: &str, page: usize) {
+        let Some(path) = self.current_path.clone() else {
+            return;
+        };
+        if let Ok(pdf) = load_pdf_preview(Path::new(&path), page) {
+            self.texture = pdf.page_image.as_ref().map(|img| {
+                Self::upload_image_texture(
+                    ctx,
+                    &format!("{id_salt}:pdf:{path}:{}", pdf.current_page),
+                    img,
+                )
+            });
+            if let Some(data) = &mut self.data {
+                data.content = PreviewContent::Pdf(pdf);
+            }
+        }
+    }
+
+    fn reload_video_frame(&mut self, ctx: &Context, id_salt: &str, seek_secs: f64) {
+        let Some(path) = self.current_path.clone() else {
+            return;
+        };
+        if let Ok(vid) = load_video_preview(Path::new(&path), seek_secs) {
+            self.video_seek_secs = vid.current_secs;
+            self.texture = vid.frame.as_ref().map(|img| {
+                Self::upload_image_texture(
+                    ctx,
+                    &format!("{id_salt}:vid:{path}:{:.2}", vid.current_secs),
+                    img,
+                )
+            });
+            if let Some(data) = &mut self.data {
+                data.content = PreviewContent::Video(vid);
             }
         }
     }
@@ -88,6 +161,9 @@ impl ViewerState {
             return;
         };
 
+        let mut pending_pdf_page: Option<usize> = None;
+        let mut pending_video_seek: Option<f64> = None;
+
         // Header / controls bar
         ui.horizontal_wrapped(|ui| {
             ui.strong(&data.file_name);
@@ -95,13 +171,20 @@ impl ViewerState {
             ui.small(format!("{:?} • {}", data.kind, format_bytes(data.size)));
 
             match &data.content {
-                PreviewContent::Document { .. } => {
+                PreviewContent::Document { raw_source, .. } => {
                     ui.separator();
-                    ui.selectable_value(&mut self.show_raw, false, "Print View");
-                    ui.selectable_value(&mut self.show_raw, true, "Raw Source");
+                    if !raw_source.is_empty() {
+                        ui.selectable_value(&mut self.show_raw, false, "Print View");
+                        ui.selectable_value(&mut self.show_raw, true, "Raw Source");
+                    }
                     if !self.show_raw {
                         ui.checkbox(&mut self.print_page, "Paper Sheet");
                     }
+                }
+                PreviewContent::Spreadsheet { sheets } => {
+                    ui.separator();
+                    ui.checkbox(&mut self.print_page, "Paper Sheet");
+                    ui.small(format!("{} sheet(s)", sheets.len()));
                 }
                 PreviewContent::PlainText { truncated, .. } => {
                     ui.separator();
@@ -113,25 +196,47 @@ impl ViewerState {
                 PreviewContent::Image(img) => {
                     ui.separator();
                     ui.small(format!("{}×{} {}", img.width, img.height, img.format_label));
-                    if ui.small_button("Fit").clicked() {
-                        self.zoom = ImageZoom::Fit;
+                    self.render_zoom_controls(ui);
+                }
+                PreviewContent::Pdf(pdf) => {
+                    ui.separator();
+                    if ui
+                        .add_enabled(pdf.current_page > 1, egui::Button::new("◀ Prev").small())
+                        .clicked()
+                    {
+                        pending_pdf_page = Some(pdf.current_page - 1);
                     }
-                    if ui.small_button("100%").clicked() {
-                        self.zoom = ImageZoom::Scale(1.0);
+                    ui.small(format!("Page {} / {}", pdf.current_page, pdf.page_count));
+                    if ui
+                        .add_enabled(
+                            pdf.current_page < pdf.page_count,
+                            egui::Button::new("Next ▶").small(),
+                        )
+                        .clicked()
+                    {
+                        pending_pdf_page = Some(pdf.current_page + 1);
                     }
-                    if ui.small_button("-").clicked() {
-                        let cur = match self.zoom {
-                            ImageZoom::Fit => 1.0,
-                            ImageZoom::Scale(s) => s,
-                        };
-                        self.zoom = ImageZoom::Scale((cur / 1.25).max(0.1));
+                    if pdf.page_image.is_some() {
+                        ui.separator();
+                        self.render_zoom_controls(ui);
                     }
-                    if ui.small_button("+").clicked() {
-                        let cur = match self.zoom {
-                            ImageZoom::Fit => 1.0,
-                            ImageZoom::Scale(s) => s,
-                        };
-                        self.zoom = ImageZoom::Scale((cur * 1.25).min(8.0));
+                }
+                PreviewContent::Video(vid) => {
+                    ui.separator();
+                    if vid.width > 0 && vid.height > 0 {
+                        ui.small(format!(
+                            "{}×{} • {} • {}",
+                            vid.width,
+                            vid.height,
+                            vid.codec,
+                            format_duration(vid.duration_secs)
+                        ));
+                    }
+                    if ui.small_button("-10s").clicked() {
+                        pending_video_seek = Some((vid.current_secs - 10.0).max(0.0));
+                    }
+                    if ui.small_button("+10s").clicked() {
+                        pending_video_seek = Some(vid.current_secs + 10.0);
                     }
                 }
                 PreviewContent::HexDump { total_bytes, .. } => {
@@ -143,6 +248,15 @@ impl ViewerState {
         });
         ui.separator();
 
+        if let Some(page) = pending_pdf_page {
+            self.reload_pdf_page(ui.ctx(), id_salt, page);
+            return;
+        }
+        if let Some(seek) = pending_video_seek {
+            self.reload_video_frame(ui.ctx(), id_salt, seek);
+            return;
+        }
+
         // Body
         match &data.content {
             PreviewContent::PlainText { text, .. } => {
@@ -153,14 +267,53 @@ impl ViewerState {
                 blocks,
                 raw_source,
             } => {
-                if self.show_raw {
+                if self.show_raw && !raw_source.is_empty() {
                     self.render_text_body(ui, id_salt, raw_source);
                 } else {
                     self.render_document_body(ui, id_salt, title.as_deref(), blocks);
                 }
             }
+            PreviewContent::Spreadsheet { sheets } => {
+                self.render_spreadsheet_body(ui, id_salt, sheets);
+            }
             PreviewContent::Image(img) => {
                 self.render_image_body(ui, id_salt, img.width, img.height);
+            }
+            PreviewContent::Pdf(pdf) => {
+                if let Some(img) = &pdf.page_image {
+                    self.render_image_body(ui, id_salt, img.width, img.height);
+                } else if let Some(text) = &pdf.fallback_text {
+                    self.render_text_body(ui, id_salt, text);
+                }
+            }
+            PreviewContent::Video(vid) => {
+                if vid.duration_secs > 0.0 {
+                    let mut seek = self.video_seek_secs;
+                    ui.horizontal(|ui| {
+                        ui.small(format_duration(seek));
+                        let slider = ui.add(
+                            egui::Slider::new(&mut seek, 0.0..=vid.duration_secs).show_value(false),
+                        );
+                        ui.small(format_duration(vid.duration_secs));
+                        if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                            self.video_seek_secs = seek;
+                            pending_video_seek = Some(seek);
+                        } else if slider.changed() {
+                            self.video_seek_secs = seek;
+                        }
+                    });
+                    if let Some(s) = pending_video_seek {
+                        self.reload_video_frame(ui.ctx(), id_salt, s);
+                        return;
+                    }
+                    ui.separator();
+                }
+                if let Some(img) = &vid.frame {
+                    self.render_image_body(ui, id_salt, img.width, img.height);
+                } else if let Some(note) = &vid.info_note {
+                    ui.add_space(12.0);
+                    ui.label(note);
+                }
             }
             PreviewContent::HexDump { dump, .. } => {
                 ScrollArea::both()
@@ -178,6 +331,123 @@ impl ViewerState {
                 ui.label(message);
             }
         }
+    }
+
+    fn render_zoom_controls(&mut self, ui: &mut Ui) {
+        if ui.small_button("Fit").clicked() {
+            self.zoom = ImageZoom::Fit;
+        }
+        if ui.small_button("100%").clicked() {
+            self.zoom = ImageZoom::Scale(1.0);
+        }
+        if ui.small_button("-").clicked() {
+            let cur = match self.zoom {
+                ImageZoom::Fit => 1.0,
+                ImageZoom::Scale(s) => s,
+            };
+            self.zoom = ImageZoom::Scale((cur / 1.25).max(0.1));
+        }
+        if ui.small_button("+").clicked() {
+            let cur = match self.zoom {
+                ImageZoom::Fit => 1.0,
+                ImageZoom::Scale(s) => s,
+            };
+            self.zoom = ImageZoom::Scale((cur * 1.25).min(8.0));
+        }
+    }
+
+    fn render_spreadsheet_body(&mut self, ui: &mut Ui, id_salt: &str, sheets: &[SheetData]) {
+        if sheets.is_empty() {
+            ui.label("Empty workbook.");
+            return;
+        }
+        if self.active_sheet >= sheets.len() {
+            self.active_sheet = 0;
+        }
+
+        if sheets.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                for (i, sheet) in sheets.iter().enumerate() {
+                    ui.selectable_value(&mut self.active_sheet, i, &sheet.name);
+                }
+            });
+            ui.separator();
+        }
+
+        let sheet = &sheets[self.active_sheet];
+        let col_count = sheet
+            .rows
+            .iter()
+            .map(Vec::len)
+            .max()
+            .unwrap_or(sheet.total_cols)
+            .min(64);
+
+        let use_paper = self.print_page;
+        let bg = if use_paper {
+            Color32::from_rgb(255, 255, 255)
+        } else {
+            ui.visuals().extreme_bg_color
+        };
+        let ink = if use_paper {
+            Color32::from_rgb(17, 24, 39)
+        } else {
+            ui.visuals().text_color()
+        };
+        let header_ink = if use_paper {
+            Color32::from_rgb(71, 85, 105)
+        } else {
+            ui.visuals().weak_text_color()
+        };
+
+        if sheet.total_rows > sheet.rows.len() {
+            ui.small(format!(
+                "Showing first {} of {} rows ({} columns)",
+                sheet.rows.len(),
+                sheet.total_rows,
+                sheet.total_cols
+            ));
+        }
+
+        ScrollArea::both()
+            .id_salt((id_salt, "sheet", self.active_sheet))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                Frame::new()
+                    .fill(bg)
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        egui::Grid::new((id_salt, "sheet_grid", self.active_sheet))
+                            .striped(true)
+                            .spacing([12.0, 4.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("#").small().strong().color(header_ink));
+                                for c in 0..col_count {
+                                    ui.label(
+                                        RichText::new(excel_col_name(c))
+                                            .small()
+                                            .strong()
+                                            .color(header_ink),
+                                    );
+                                }
+                                ui.end_row();
+
+                                for (r_idx, row) in sheet.rows.iter().enumerate() {
+                                    ui.label(
+                                        RichText::new((r_idx + 1).to_string())
+                                            .small()
+                                            .monospace()
+                                            .color(header_ink),
+                                    );
+                                    for c in 0..col_count {
+                                        let val = row.get(c).map(String::as_str).unwrap_or("");
+                                        ui.label(RichText::new(val).color(ink));
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            });
     }
 
     fn render_text_body(&self, ui: &mut Ui, id_salt: &str, text: &str) {
@@ -423,4 +693,28 @@ fn build_spans_job(spans: &[DocSpan], ink: Color32, code_bg: Color32) -> LayoutJ
         job.append(&span.text, 0.0, fmt);
     }
     job
+}
+
+fn excel_col_name(mut idx: usize) -> String {
+    let mut chars = Vec::new();
+    loop {
+        chars.push((b'A' + (idx % 26) as u8) as char);
+        if idx < 26 {
+            break;
+        }
+        idx = idx / 26 - 1;
+    }
+    chars.into_iter().rev().collect()
+}
+
+fn format_duration(secs: f64) -> String {
+    let total = secs.max(0.0).round() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = total % 60;
+    if h > 0 {
+        format!("{h:02}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
 }
