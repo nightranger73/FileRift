@@ -3,6 +3,7 @@
 mod app;
 mod icons;
 mod theme;
+mod viewer;
 
 use app::FileRiftApp;
 
