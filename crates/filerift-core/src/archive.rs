@@ -836,6 +836,101 @@ fn extract_rar(
     ))
 }
 
+/// Read up to `max_bytes` from a single file inside a supported archive (for Viewer / Quick Preview).
+pub fn read_archive_entry_bytes(
+    archive_path: &Path,
+    internal_path: &str,
+    max_bytes: usize,
+) -> CoreResult<(Vec<u8>, u64)> {
+    let format = detect_archive_format(archive_path).ok_or_else(|| {
+        CoreError::Archive(format!("Unsupported archive: {}", archive_path.display()))
+    })?;
+    let target = normalize_internal_path(internal_path);
+
+    match format {
+        ArchiveFormat::Zip => {
+            let mut zip = zip::ZipArchive::new(File::open(archive_path)?)
+                .map_err(|e| CoreError::Archive(e.to_string()))?;
+            for i in 0..zip.len() {
+                let entry = zip
+                    .by_index(i)
+                    .map_err(|e| CoreError::Archive(e.to_string()))?;
+                if normalize_internal_path(entry.name()) == target && !entry.is_dir() {
+                    let total = entry.size();
+                    let mut buf = Vec::new();
+                    entry.take(max_bytes as u64).read_to_end(&mut buf)?;
+                    return Ok((buf, total));
+                }
+            }
+            Err(CoreError::NotFound(target))
+        }
+        ArchiveFormat::Tar => read_tar_entry_bytes(File::open(archive_path)?, &target, max_bytes),
+        ArchiveFormat::TarGz => {
+            read_tar_entry_bytes(GzDecoder::new(File::open(archive_path)?), &target, max_bytes)
+        }
+        ArchiveFormat::TarBz2 => {
+            read_tar_entry_bytes(BzDecoder::new(File::open(archive_path)?), &target, max_bytes)
+        }
+        ArchiveFormat::TarXz => {
+            read_tar_entry_bytes(XzDecoder::new(File::open(archive_path)?), &target, max_bytes)
+        }
+        ArchiveFormat::TarZst => {
+            let dec = zstd::stream::read::Decoder::new(File::open(archive_path)?)
+                .map_err(|e| CoreError::Archive(e.to_string()))?;
+            read_tar_entry_bytes(dec, &target, max_bytes)
+        }
+        ArchiveFormat::SevenZ => {
+            let file = File::open(archive_path)?;
+            let len = file.metadata()?.len();
+            let mut reader = sevenz_rust::SevenZReader::new(file, len, sevenz_rust::Password::empty())
+                .map_err(|e| CoreError::Archive(e.to_string()))?;
+            let mut found: Option<(Vec<u8>, u64)> = None;
+            reader
+                .for_each_entries(|entry, data| {
+                    if !entry.is_directory() && normalize_internal_path(entry.name()) == target {
+                        let mut buf = Vec::new();
+                        data.take(max_bytes as u64).read_to_end(&mut buf)?;
+                        found = Some((buf, entry.size()));
+                        return Ok(false);
+                    }
+                    Ok(true)
+                })
+                .map_err(|e| CoreError::Archive(e.to_string()))?;
+            found.ok_or(CoreError::NotFound(target))
+        }
+        ArchiveFormat::Rar => Err(CoreError::Archive(
+            "Direct in-memory preview inside RAR archives is not supported yet; extract with F5 first."
+                .to_string(),
+        )),
+    }
+}
+
+fn read_tar_entry_bytes<R: Read>(
+    reader: R,
+    target: &str,
+    max_bytes: usize,
+) -> CoreResult<(Vec<u8>, u64)> {
+    let mut archive = tar::Archive::new(reader);
+    for entry in archive
+        .entries()
+        .map_err(|e| CoreError::Archive(e.to_string()))?
+    {
+        let entry = entry.map_err(|e| CoreError::Archive(e.to_string()))?;
+        let raw_path = entry
+            .path()
+            .map_err(|e| CoreError::Archive(e.to_string()))?
+            .to_string_lossy()
+            .into_owned();
+        if !entry.header().entry_type().is_dir() && normalize_internal_path(&raw_path) == target {
+            let total = entry.header().size().unwrap_or(0);
+            let mut buf = Vec::new();
+            entry.take(max_bytes as u64).read_to_end(&mut buf)?;
+            return Ok((buf, total));
+        }
+    }
+    Err(CoreError::NotFound(target.to_string()))
+}
+
 pub fn create_archive(
     sources: &[PathBuf],
     output_path: &Path,
