@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=FileRift
+Comment=Dual-pane file manager inspired by Double Commander
+Exec=filerift %U
+Icon=filerift
+Terminal=false
+Type=Application
+Categories=System;FileTools;FileManager;Utility;
+StartupNotify=true
