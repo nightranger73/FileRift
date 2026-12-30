@@ -56,7 +56,7 @@ pub fn list_directory(
             .unwrap_or(false);
 
         let meta = std::fs::metadata(&entry_path).or(symlink_meta);
-        let (is_dir, size, modified_iso) = match meta {
+        let (is_dir, size, modified_iso, attributes) = match meta {
             Ok(m) => {
                 let is_dir = m.is_dir();
                 let size = if is_dir { 0 } else { m.len() };
@@ -64,9 +64,10 @@ pub fn list_directory(
                     let dt: DateTime<Utc> = t.into();
                     dt.format("%Y-%m-%d %H:%M").to_string()
                 });
-                (is_dir, size, modified_iso)
+                let attributes = format_attributes(&m, is_dir, is_symlink);
+                (is_dir, size, modified_iso, attributes)
             }
-            Err(_) => (false, 0, None),
+            Err(_) => (false, 0, None, "----------".to_string()),
         };
 
         if is_dir {
@@ -96,6 +97,7 @@ pub fn list_directory(
             is_hidden,
             size,
             modified_iso,
+            attributes,
             extension,
             kind,
         });
@@ -146,6 +148,7 @@ pub fn list_directory(
             is_hidden: false,
             size: 0,
             modified_iso: None,
+            attributes: String::new(),
             extension: None,
             kind: FileKind::Directory,
         });
@@ -160,6 +163,45 @@ pub fn list_directory(
         total_files,
         total_bytes,
     })
+}
+
+fn format_attributes(meta: &std::fs::Metadata, is_dir: bool, is_symlink: bool) -> String {
+    let lead = if is_symlink {
+        'l'
+    } else if is_dir {
+        'd'
+    } else {
+        '-'
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode();
+        let bit = |mask: u32, ch: char| if mode & mask != 0 { ch } else { '-' };
+        format!(
+            "{lead}{}{}{}{}{}{}{}{}{}",
+            bit(0o400, 'r'),
+            bit(0o200, 'w'),
+            bit(0o100, 'x'),
+            bit(0o040, 'r'),
+            bit(0o020, 'w'),
+            bit(0o010, 'x'),
+            bit(0o004, 'r'),
+            bit(0o002, 'w'),
+            bit(0o001, 'x'),
+        )
+    }
+
+    #[cfg(not(unix))]
+    {
+        let ro = if meta.permissions().readonly() {
+            'r'
+        } else {
+            'w'
+        };
+        format!("{lead}-{ro}-------")
+    }
 }
 
 #[cfg(test)]
