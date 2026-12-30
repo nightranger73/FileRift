@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.1.4`)
+## Current Features (`v0.2.0`)
 
 - **Dual-pane keyboard-first UI with multi-tabs**: independent sortable panes (Name, Ext, Size, Modified), multiple tabs per pane (`Ctrl+T` / `Ctrl+W` / `Ctrl+PgDn`), menu bar (`File`, `View`, `Tabs`, `Settings`, `Help`), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Persistent Preferences (`Ctrl+,`)**: customize panel colors (or sync from active Qt6/system theme), UI/monospace font sizes, file list font family, and icon size (`12–26 px`), saved automatically to `~/.config/filerift/settings.json`.
@@ -24,6 +24,11 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - **Built-in `F4` Editor**:
   - Theme-adaptive syntax highlighting (Rust, C/JS/TS, Python, Shell, HTML/XML, Markdown, JSON, TOML/YAML/INI), line numbers gutter, word wrap toggle.
   - Inline Find & Replace (`Ctrl+F`) with match counter and case-sensitivity toggle, `Ctrl+S` save with automatic pane refresh, and unsaved-changes guard on close (`Esc`).
+- **Navigation History, Quick Filter, Hotlist & Session Restore**:
+  - Per-tab navigation history (`Alt+Left` / `Alt+Right` + `◀`/`▶` buttons).
+  - Instant inline Quick Filter (`/`) to filter entries live as you type.
+  - Persistent Directory Hotlist / Bookmarks (`Ctrl+D` + `Bookmarks` menu).
+  - Automatic session save/restore (`~/.config/filerift/session.json`) of all open tabs across both panes.
 - **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
 
 ## Keyboard Shortcuts
@@ -50,6 +55,9 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `Ctrl+T` / `Ctrl+W` | New tab / Close active tab |
 | `Ctrl+PgDn` | Switch to next tab in active pane |
 | `Ctrl+,` | Open Preferences / Settings window |
+| `Ctrl+D` | Open Directory Hotlist / Bookmarks |
+| `Alt+Left` / `Alt+Right` | Navigate back / forward in tab history |
+| `/` | Open inline Quick Filter in active pane |
 
 ## Roadmap
 
@@ -59,6 +67,11 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - [x] **Milestone 4**: `F3` Viewer & `Ctrl+Q` Quick Preview with print-style rendering for `TXT`, `MD`, `HTML`, and images (`GIF`, `JPEG`, `PNG`, `WebP`)
 - [x] **Milestone 5**: Native `PDF`, `DOC`/`DOCX`/`ODT`, `XLS`/`XLSX`/`ODS`, and Video preview/playback
 - [x] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
+- [x] **Milestone 7**: Multi-tabs, menu bar, Preferences, Quick Filter (`/`), history (`Alt+Left`/`Right`), Directory Hotlist (`Ctrl+D`), and session restore
+- [ ] **Milestone 8**: Right-click context menu, open with system app, `Shift+F4` new file, Trash (`F8`) vs permanent delete (`Shift+F8`)
+- [ ] **Milestone 9**: Advanced recursive file search (`Alt+F7` with glob/regex and content grep)
+- [ ] **Milestone 10**: Multi-Rename Tool (`Ctrl+M`) and Compare Directories (`Shift+F2`)
+- [ ] **Milestone 11**: File properties & permissions (`Alt+Enter`), folder size calculation, SHA256/MD5 checksums, Command Line bar & Open Terminal (`F9`)
 
 ## Building from Source
 
