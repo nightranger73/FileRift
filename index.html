@@ -13,18 +13,18 @@
           <strong>FileRift</strong>
         </div>
         <div class="toolbar-actions">
-          <button id="btn-refresh" title="Refresh active pane (Ctrl+R)">Refresh</button>
-          <button id="btn-hidden" title="Toggle hidden files (Ctrl+H)">Hidden: Off</button>
-          <button id="btn-swap" title="Swap panes (Ctrl+U)">Swap Panes</button>
-          <button id="btn-quickview" title="Toggle Quick Preview in opposite pane (Ctrl+Q)">
-            Quick View (Ctrl+Q)
-          </button>
+          <button id="btn-refresh" class="icon-btn" title="Refresh active pane (Ctrl+R)"></button>
+          <button id="btn-hidden" class="icon-btn" title="Toggle hidden files (Ctrl+H)"></button>
+          <button id="btn-swap" class="icon-btn" title="Swap panes (Ctrl+U)"></button>
+          <button id="btn-mkdir" class="icon-btn" title="New Folder (F7)"></button>
+          <button id="btn-quickview" class="icon-btn" title="Toggle Quick Preview in opposite pane (Ctrl+Q)"></button>
         </div>
       </header>
 
       <main class="panes">
         <section class="pane active" id="pane-left" data-pane="left">
           <div class="pane-header">
+            <div class="mount-bar" id="mounts-left"></div>
             <input class="path-input" id="path-left" type="text" spellcheck="false" />
           </div>
           <div class="pane-body" id="body-left"></div>
@@ -33,6 +33,7 @@
 
         <section class="pane" id="pane-right" data-pane="right">
           <div class="pane-header">
+            <div class="mount-bar" id="mounts-right"></div>
             <input class="path-input" id="path-right" type="text" spellcheck="false" />
           </div>
           <div class="pane-body" id="body-right"></div>
@@ -41,15 +42,28 @@
       </main>
 
       <footer class="fn-bar">
-        <button data-action="view"><kbd>F3</kbd> View</button>
-        <button data-action="edit"><kbd>F4</kbd> Edit</button>
-        <button data-action="copy"><kbd>F5</kbd> Copy</button>
-        <button data-action="move"><kbd>F6</kbd> Move</button>
-        <button data-action="mkdir"><kbd>F7</kbd> MkDir</button>
-        <button data-action="delete"><kbd>F8</kbd> Delete</button>
-        <button data-action="quickview"><kbd>Ctrl+Q</kbd> QuickView</button>
+        <button id="fn-view" data-action="view"></button>
+        <button id="fn-edit" data-action="edit"></button>
+        <button id="fn-copy" data-action="copy"></button>
+        <button id="fn-move" data-action="move"></button>
+        <button id="fn-mkdir" data-action="mkdir"></button>
+        <button id="fn-delete" data-action="delete"></button>
+        <button id="fn-quickview" data-action="quickview"></button>
       </footer>
     </div>
+
+    <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal">
+        <h3 id="modal-title"></h3>
+        <div id="modal-body" class="modal-body"></div>
+        <div class="modal-actions">
+          <button id="modal-cancel" type="button">Cancel (Esc)</button>
+          <button id="modal-confirm" type="button" class="primary">Confirm (Enter)</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
