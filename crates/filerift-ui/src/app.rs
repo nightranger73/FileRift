@@ -14,7 +14,9 @@ use filerift_core::{
 
 use crate::editor::{EditorAction, EditorState};
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
-use crate::settings::{AppSettings, FontFamilyChoice, PaneColors, ThemeChoice, apply_settings};
+use crate::settings::{
+    AppSettings, Bookmark, FontFamilyChoice, PaneColors, SessionState, ThemeChoice, apply_settings,
+};
 use crate::viewer::ViewerState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +42,11 @@ struct PaneState {
     selected: HashSet<String>,
     sort_field: SortField,
     sort_order: SortOrder,
+    history: Vec<String>,
+    history_pos: usize,
+    filter: String,
+    filter_open: bool,
+    filter_focus: bool,
 }
 
 impl PaneState {
@@ -47,17 +54,62 @@ impl PaneState {
         let path_str = start.to_string_lossy().into_owned();
         Self {
             path: path_str.clone(),
-            path_input: path_str,
+            path_input: path_str.clone(),
             listing: None,
             cursor: 0,
             selected: HashSet::new(),
             sort_field: SortField::Name,
             sort_order: SortOrder::Asc,
+            history: vec![path_str],
+            history_pos: 0,
+            filter: String::new(),
+            filter_open: false,
+            filter_focus: false,
         }
     }
 
     fn is_in_archive(&self) -> bool {
         split_archive_path(&self.path).is_some()
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.history_pos > 0
+    }
+
+    fn can_go_forward(&self) -> bool {
+        self.history_pos + 1 < self.history.len()
+    }
+
+    fn record_history(&mut self, path: String) {
+        if self.history.get(self.history_pos).map(String::as_str) == Some(path.as_str()) {
+            return;
+        }
+        self.history.truncate(self.history_pos + 1);
+        self.history.push(path);
+        if self.history.len() > 64 {
+            self.history.remove(0);
+        }
+        self.history_pos = self.history.len() - 1;
+    }
+
+    fn visible_entries(&self) -> Vec<&FileEntry> {
+        let Some(listing) = &self.listing else {
+            return Vec::new();
+        };
+        let q = self.filter.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            listing.entries.iter().collect()
+        } else {
+            listing
+                .entries
+                .iter()
+                .filter(|e| e.is_parent || e.name.to_ascii_lowercase().contains(&q))
+                .collect()
+        }
+    }
+
+    fn cursor_entry(&self) -> Option<&FileEntry> {
+        self.visible_entries().into_iter().nth(self.cursor)
     }
 
     fn reload(&mut self, show_hidden: bool, keep_selection: bool) -> Result<(), String> {
@@ -89,12 +141,13 @@ impl PaneState {
             self.selected.retain(|p| valid.contains(p.as_str()));
         }
 
-        if listing.entries.is_empty() {
+        self.listing = Some(listing);
+        let vis_len = self.visible_entries().len();
+        if vis_len == 0 {
             self.cursor = 0;
         } else {
-            self.cursor = self.cursor.min(listing.entries.len() - 1);
+            self.cursor = self.cursor.min(vis_len - 1);
         }
-        self.listing = Some(listing);
         Ok(())
     }
 
@@ -110,9 +163,7 @@ impl PaneState {
                 .cloned()
                 .collect();
         }
-        listing
-            .entries
-            .get(self.cursor)
+        self.cursor_entry()
             .filter(|e| !e.is_parent)
             .cloned()
             .into_iter()
@@ -144,13 +195,31 @@ struct PaneTabs {
 }
 
 impl PaneTabs {
-    fn new(start: PathBuf, show_hidden: bool) -> Self {
-        let mut first = PaneState::new(start);
-        let _ = first.reload(show_hidden, false);
-        Self {
-            tabs: vec![first],
-            active_tab: 0,
+    fn from_paths(paths: &[String], active: usize, fallback: PathBuf, show_hidden: bool) -> Self {
+        let mut tabs = Vec::new();
+        for p in paths {
+            let mut st = PaneState::new(PathBuf::from(p));
+            st.path = p.clone();
+            st.path_input = p.clone();
+            if st.reload(show_hidden, false).is_ok() {
+                st.history = vec![st.path.clone()];
+                st.history_pos = 0;
+                tabs.push(st);
+            }
         }
+        if tabs.is_empty() {
+            let mut first = PaneState::new(fallback);
+            let _ = first.reload(show_hidden, false);
+            first.history = vec![first.path.clone()];
+            first.history_pos = 0;
+            tabs.push(first);
+        }
+        let active_tab = active.min(tabs.len() - 1);
+        Self { tabs, active_tab }
+    }
+
+    fn tab_paths(&self) -> Vec<String> {
+        self.tabs.iter().map(|t| t.path.clone()).collect()
     }
 
     fn active(&self) -> &PaneState {
@@ -245,6 +314,8 @@ pub struct FileRiftApp {
     settings: AppSettings,
     settings_open: bool,
     about_open: bool,
+    hotlist_open: bool,
+    hotlist_label: String,
     theme_source: Option<String>,
     modal: Option<ModalState>,
     modal_just_opened: bool,
@@ -257,9 +328,24 @@ impl FileRiftApp {
         let theme_source = apply_settings(&cc.egui_ctx, &settings);
         let start = default_start_dir();
         let mounts = list_mounts();
-        let left = PaneTabs::new(start.clone(), settings.show_hidden);
-        let right = PaneTabs::new(start, settings.show_hidden);
         let show_hidden = settings.show_hidden;
+
+        let (left, right) = if let Some(sess) = SessionState::load() {
+            (
+                PaneTabs::from_paths(
+                    &sess.left_tabs,
+                    sess.left_active,
+                    start.clone(),
+                    show_hidden,
+                ),
+                PaneTabs::from_paths(&sess.right_tabs, sess.right_active, start, show_hidden),
+            )
+        } else {
+            (
+                PaneTabs::from_paths(&[], 0, start.clone(), show_hidden),
+                PaneTabs::from_paths(&[], 0, start, show_hidden),
+            )
+        };
 
         Self {
             active: PaneId::Left,
@@ -275,11 +361,23 @@ impl FileRiftApp {
             settings,
             settings_open: false,
             about_open: false,
+            hotlist_open: false,
+            hotlist_label: String::new(),
             theme_source,
             modal: None,
             modal_just_opened: false,
             toast: None,
         }
+    }
+
+    fn save_session(&self) {
+        let session = SessionState {
+            left_tabs: self.left.tab_paths(),
+            left_active: self.left.active_tab,
+            right_tabs: self.right.tab_paths(),
+            right_active: self.right.active_tab,
+        };
+        let _ = session.save();
     }
 
     fn tabs(&self, id: PaneId) -> &PaneTabs {
@@ -323,24 +421,63 @@ impl FileRiftApp {
     }
 
     fn navigate(&mut self, id: PaneId, target: String) {
+        self.navigate_internal(id, target, true);
+    }
+
+    fn navigate_internal(&mut self, id: PaneId, target: String, push_history: bool) {
         let hidden = self.show_hidden;
         let pane = self.pane_mut(id);
         let prev = pane.path.clone();
         pane.path = target;
         pane.cursor = 0;
-        if let Err(err) = pane.reload(hidden, false) {
-            pane.path = prev;
-            self.set_toast(err, true);
+        pane.filter.clear();
+        pane.filter_open = false;
+        match pane.reload(hidden, false) {
+            Ok(()) => {
+                if push_history {
+                    let resolved = pane.path.clone();
+                    pane.record_history(resolved);
+                }
+                self.save_session();
+            }
+            Err(err) => {
+                pane.path = prev;
+                self.set_toast(err, true);
+            }
         }
     }
 
+    fn go_back(&mut self, id: PaneId) {
+        let target = {
+            let pane = self.pane_mut(id);
+            if !pane.can_go_back() {
+                return;
+            }
+            pane.history_pos -= 1;
+            pane.history[pane.history_pos].clone()
+        };
+        self.navigate_internal(id, target, false);
+    }
+
+    fn go_forward(&mut self, id: PaneId) {
+        let target = {
+            let pane = self.pane_mut(id);
+            if !pane.can_go_forward() {
+                return;
+            }
+            pane.history_pos += 1;
+            pane.history[pane.history_pos].clone()
+        };
+        self.navigate_internal(id, target, false);
+    }
+
+    fn open_hotlist(&mut self) {
+        self.hotlist_label = self.pane(self.active).tab_title();
+        self.hotlist_open = true;
+    }
+
     fn activate_cursor(&mut self, id: PaneId) {
-        let entry = self
-            .pane(id)
-            .listing
-            .as_ref()
-            .and_then(|l| l.entries.get(self.pane(id).cursor))
-            .cloned();
+        let entry = self.pane(id).cursor_entry().cloned();
         let Some(entry) = entry else {
             return;
         };
@@ -454,9 +591,7 @@ impl FileRiftApp {
         }
         let entry = self
             .pane(self.active)
-            .listing
-            .as_ref()
-            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
+            .cursor_entry()
             .filter(|e| !e.is_parent)
             .cloned();
         let Some(entry) = entry else {
@@ -499,12 +634,7 @@ impl FileRiftApp {
     }
 
     fn open_f3_viewer(&mut self, ctx: &Context) {
-        let entry = self
-            .pane(self.active)
-            .listing
-            .as_ref()
-            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
-            .cloned();
+        let entry = self.pane(self.active).cursor_entry().cloned();
         let Some(entry) = entry else {
             self.set_toast("No file selected to view.", true);
             return;
@@ -526,12 +656,7 @@ impl FileRiftApp {
             );
             return;
         }
-        let entry = self
-            .pane(self.active)
-            .listing
-            .as_ref()
-            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
-            .cloned();
+        let entry = self.pane(self.active).cursor_entry().cloned();
         let Some(entry) = entry else {
             self.set_toast("No file selected to edit.", true);
             return;
@@ -546,12 +671,15 @@ impl FileRiftApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
-        if self.f4_editor.open || self.settings_open || self.about_open {
+        if self.f4_editor.open || self.settings_open || self.about_open || self.hotlist_open {
             if self.settings_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.settings_open = false;
             }
             if self.about_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.about_open = false;
+            }
+            if self.hotlist_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.hotlist_open = false;
             }
             return;
         }
@@ -591,6 +719,10 @@ impl FileRiftApp {
             ctrl_w,
             ctrl_pgdn,
             ctrl_comma,
+            ctrl_d,
+            alt_left,
+            alt_right,
+            slash,
         ) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
@@ -618,6 +750,10 @@ impl FileRiftApp {
                 ctrl && i.key_pressed(Key::W),
                 ctrl && i.key_pressed(Key::PageDown),
                 ctrl && i.key_pressed(Key::Comma),
+                ctrl && i.key_pressed(Key::D),
+                i.modifiers.alt && i.key_pressed(Key::ArrowLeft),
+                i.modifiers.alt && i.key_pressed(Key::ArrowRight),
+                !ctrl && !i.modifiers.alt && i.key_pressed(Key::Slash),
             )
         });
 
@@ -626,10 +762,9 @@ impl FileRiftApp {
         }
         if down {
             let pane = self.pane_mut(active);
-            if let Some(l) = &pane.listing
-                && !l.entries.is_empty()
-            {
-                pane.cursor = (pane.cursor + 1).min(l.entries.len() - 1);
+            let len = pane.visible_entries().len();
+            if len > 0 {
+                pane.cursor = (pane.cursor + 1).min(len - 1);
             }
         }
         if up {
@@ -638,33 +773,40 @@ impl FileRiftApp {
         }
         if space {
             let pane = self.pane_mut(active);
-            if let Some(l) = &pane.listing
-                && let Some(entry) = l.entries.get(pane.cursor)
-            {
+            let len = pane.visible_entries().len();
+            if let Some(entry) = pane.cursor_entry().cloned() {
                 if !entry.is_parent {
                     if pane.selected.contains(&entry.path) {
                         pane.selected.remove(&entry.path);
                     } else {
-                        pane.selected.insert(entry.path.clone());
+                        pane.selected.insert(entry.path);
                     }
                 }
-                if !l.entries.is_empty() {
-                    pane.cursor = (pane.cursor + 1).min(l.entries.len() - 1);
+                if len > 0 {
+                    pane.cursor = (pane.cursor + 1).min(len - 1);
                 }
             }
         }
         if ctrl_a {
             let pane = self.pane_mut(active);
-            if let Some(l) = &pane.listing {
-                for entry in &l.entries {
-                    if !entry.is_parent {
-                        pane.selected.insert(entry.path.clone());
-                    }
-                }
+            let paths: Vec<String> = pane
+                .visible_entries()
+                .into_iter()
+                .filter(|e| !e.is_parent)
+                .map(|e| e.path.clone())
+                .collect();
+            for p in paths {
+                pane.selected.insert(p);
             }
         }
         if esc {
-            self.pane_mut(active).selected.clear();
+            let pane = self.pane_mut(active);
+            if pane.filter_open || !pane.filter.is_empty() {
+                pane.filter.clear();
+                pane.filter_open = false;
+            } else {
+                pane.selected.clear();
+            }
         }
         if enter {
             self.activate_cursor(active);
@@ -723,16 +865,33 @@ impl FileRiftApp {
         if ctrl_t {
             let hidden = self.show_hidden;
             self.tabs_mut(active).new_tab(hidden);
+            self.save_session();
         }
         if ctrl_w {
             let idx = self.tabs(active).active_tab;
             self.tabs_mut(active).close_tab(idx);
+            self.save_session();
         }
         if ctrl_pgdn {
             self.tabs_mut(active).next_tab();
+            self.save_session();
         }
         if ctrl_comma {
             self.settings_open = true;
+        }
+        if ctrl_d {
+            self.open_hotlist();
+        }
+        if alt_left {
+            self.go_back(active);
+        }
+        if alt_right {
+            self.go_forward(active);
+        }
+        if slash {
+            let pane = self.pane_mut(active);
+            pane.filter_open = true;
+            pane.filter_focus = true;
         }
     }
 
@@ -832,6 +991,36 @@ impl FileRiftApp {
                 {
                     ui.close_menu();
                     self.tabs_mut(self.active).next_tab();
+                }
+            });
+
+            ui.menu_button("Bookmarks", |ui| {
+                if ui.button("Directory Hotlist... (Ctrl+D)").clicked() {
+                    ui.close_menu();
+                    self.open_hotlist();
+                }
+                if ui.button("Quick Filter (/)").clicked() {
+                    ui.close_menu();
+                    let pane = self.pane_mut(self.active);
+                    pane.filter_open = true;
+                    pane.filter_focus = true;
+                }
+                if !self.settings.bookmarks.is_empty() {
+                    ui.separator();
+                    let mut jump_bm: Option<String> = None;
+                    for bm in &self.settings.bookmarks {
+                        if ui
+                            .button(format!("★ {}", bm.label))
+                            .on_hover_text(&bm.path)
+                            .clicked()
+                        {
+                            jump_bm = Some(bm.path.clone());
+                            ui.close_menu();
+                        }
+                    }
+                    if let Some(target) = jump_bm {
+                        self.navigate(self.active, target);
+                    }
                 }
             });
 
@@ -952,6 +1141,18 @@ impl FileRiftApp {
             .clicked()
             {
                 self.quick_view = !self.quick_view;
+            }
+
+            if icon_button(
+                ui,
+                IconKind::Star,
+                "Hotlist",
+                self.hotlist_open,
+                "Directory Hotlist / Bookmarks (Ctrl+D)",
+            )
+            .clicked()
+            {
+                self.open_hotlist();
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1083,10 +1284,28 @@ impl FileRiftApp {
 
             ui.add_space(3.0);
 
-            // 2. Path input
+            // 2. Path input + Back / Forward history buttons
             let mut navigate_input: Option<String> = None;
             let mut path_focused = false;
-            {
+            let mut want_back = false;
+            let mut want_fwd = false;
+            ui.horizontal(|ui| {
+                let can_back = self.pane(id).can_go_back();
+                let can_fwd = self.pane(id).can_go_forward();
+                if ui
+                    .add_enabled(can_back, egui::Button::new("◀").small())
+                    .on_hover_text("Back (Alt+Left)")
+                    .clicked()
+                {
+                    want_back = true;
+                }
+                if ui
+                    .add_enabled(can_fwd, egui::Button::new("▶").small())
+                    .on_hover_text("Forward (Alt+Right)")
+                    .clicked()
+                {
+                    want_fwd = true;
+                }
                 let pane = self.pane_mut(id);
                 let resp = ui.add_sized(
                     [ui.available_width(), 24.0],
@@ -1099,6 +1318,14 @@ impl FileRiftApp {
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     navigate_input = Some(pane.path_input.trim().to_string());
                 }
+            });
+            if want_back {
+                self.active = id;
+                self.go_back(id);
+            }
+            if want_fwd {
+                self.active = id;
+                self.go_forward(id);
             }
             if path_focused {
                 self.active = id;
@@ -1106,6 +1333,47 @@ impl FileRiftApp {
             if let Some(target) = navigate_input {
                 self.active = id;
                 self.navigate(id, target);
+            }
+
+            // 2b. Inline Quick Filter bar (activated via `/`)
+            if self.pane(id).filter_open {
+                ui.add_space(2.0);
+                let mut clear_filter = false;
+                let mut open_filtered = false;
+                ui.horizontal(|ui| {
+                    ui.small("Filter:");
+                    let pane = self.pane_mut(id);
+                    let resp = ui.add_sized(
+                        [(ui.available_width() - 32.0).max(80.0), 20.0],
+                        egui::TextEdit::singleline(&mut pane.filter)
+                            .hint_text("type to filter... (Esc to close)")
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    if pane.filter_focus {
+                        resp.request_focus();
+                        pane.filter_focus = false;
+                    }
+                    if resp.changed() {
+                        pane.cursor = 0;
+                    }
+                    if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                        clear_filter = true;
+                    }
+                    if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        open_filtered = true;
+                    }
+                    if ui.small_button("×").on_hover_text("Clear filter").clicked() {
+                        clear_filter = true;
+                    }
+                });
+                if clear_filter {
+                    let pane = self.pane_mut(id);
+                    pane.filter.clear();
+                    pane.filter_open = false;
+                } else if open_filtered {
+                    self.active = id;
+                    self.activate_cursor(id);
+                }
             }
 
             ui.add_space(4.0);
@@ -1175,10 +1443,16 @@ impl FileRiftApp {
                 .max_height(list_height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let Some(listing) = &self.pane(id).listing else {
+                    if self.pane(id).listing.is_none() {
                         ui.label("Loading...");
                         return;
-                    };
+                    }
+                    let vis_entries: Vec<FileEntry> = self
+                        .pane(id)
+                        .visible_entries()
+                        .into_iter()
+                        .cloned()
+                        .collect();
                     let cursor = self.pane(id).cursor;
                     let selected = &self.pane(id).selected;
                     let is_dark = ui.visuals().dark_mode;
@@ -1198,7 +1472,7 @@ impl FileRiftApp {
                     let list_family = self.settings.list_font.to_egui();
                     let row_h = (icon_size + 8.0).max(font_size + 8.0);
 
-                    for (idx, entry) in listing.entries.iter().enumerate() {
+                    for (idx, entry) in vis_entries.iter().enumerate() {
                         let is_cursor = idx == cursor;
                         let is_selected = selected.contains(&entry.path);
 
@@ -1303,9 +1577,7 @@ impl FileRiftApp {
                 if ctrl {
                     let path_opt = self
                         .pane(id)
-                        .listing
-                        .as_ref()
-                        .and_then(|l| l.entries.get(idx))
+                        .cursor_entry()
                         .filter(|e| !e.is_parent)
                         .map(|e| e.path.clone());
                     if let Some(p) = path_opt {
@@ -1360,9 +1632,7 @@ impl FileRiftApp {
     fn render_quick_view(&mut self, ctx: Context, ui: &mut Ui) {
         let entry_path = self
             .pane(self.active)
-            .listing
-            .as_ref()
-            .and_then(|l| l.entries.get(self.pane(self.active).cursor))
+            .cursor_entry()
             .filter(|e| !e.is_parent)
             .map(|e| e.path.clone());
 
@@ -1940,6 +2210,90 @@ impl FileRiftApp {
         }
     }
 
+    fn render_hotlist_window(&mut self, ctx: &Context) {
+        if !self.hotlist_open {
+            return;
+        }
+        let mut open = self.hotlist_open;
+        let current_path = self.pane(self.active).path.clone();
+        let mut jump_to: Option<String> = None;
+        let mut remove_idx: Option<usize> = None;
+
+        egui::Window::new("Directory Hotlist (Ctrl+D)")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size([440.0, 320.0])
+            .show(ctx, |ui| {
+                ui.label(format!("Current: {current_path}"));
+                ui.horizontal(|ui| {
+                    ui.label("Label:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.hotlist_label).desired_width(180.0),
+                    );
+                    if ui.button("Add Current").clicked() {
+                        let label = if self.hotlist_label.trim().is_empty() {
+                            self.pane(self.active).tab_title()
+                        } else {
+                            self.hotlist_label.trim().to_string()
+                        };
+                        if !self
+                            .settings
+                            .bookmarks
+                            .iter()
+                            .any(|b| b.path == current_path)
+                        {
+                            self.settings.bookmarks.push(Bookmark {
+                                label,
+                                path: current_path.clone(),
+                            });
+                            let _ = self.settings.save();
+                            self.set_toast("Bookmark added to Hotlist.", false);
+                        }
+                    }
+                });
+                ui.separator();
+
+                if self.settings.bookmarks.is_empty() {
+                    ui.small(
+                        "No bookmarks saved yet. Click 'Add Current' to bookmark this folder.",
+                    );
+                } else {
+                    ScrollArea::vertical().max_height(210.0).show(ui, |ui| {
+                        for (idx, bm) in self.settings.bookmarks.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .button(format!("★ {}", bm.label))
+                                    .on_hover_text(&bm.path)
+                                    .clicked()
+                                {
+                                    jump_to = Some(bm.path.clone());
+                                }
+                                ui.weak(&bm.path);
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("×").on_hover_text("Remove").clicked() {
+                                        remove_idx = Some(idx);
+                                    }
+                                });
+                            });
+                        }
+                    });
+                }
+            });
+
+        if let Some(idx) = remove_idx {
+            self.settings.bookmarks.remove(idx);
+            let _ = self.settings.save();
+        }
+        if let Some(target) = jump_to {
+            self.hotlist_open = false;
+            self.navigate(self.active, target);
+        } else {
+            self.hotlist_open = open;
+        }
+    }
+
     fn render_about_window(&mut self, ctx: &Context) {
         if !self.about_open {
             return;
@@ -2000,6 +2354,7 @@ impl eframe::App for FileRiftApp {
             self.set_toast(msg, false);
         }
         self.render_settings_window(ctx);
+        self.render_hotlist_window(ctx);
         self.render_about_window(ctx);
         self.render_modal(ctx);
 
@@ -2018,5 +2373,9 @@ impl eframe::App for FileRiftApp {
                 });
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_session();
     }
 }
