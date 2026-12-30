@@ -1,5 +1,5 @@
 Name:           filerift
-Version:        %{?version}%{!?version:0.2.0}
+Version:        %{?version}%{!?version:0.2.1}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -47,6 +47,9 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Wed Dec 30 2026 nightranger73 - 0.2.1-1
+- Add right-click context menu, open with system app, Shift+F4 new file, and Trash (F8) vs permanent delete (Shift+F8)
+
 * Wed Dec 30 2026 nightranger73 - 0.2.0-1
 - Add multi-tabs per pane, menu bar, and persistent Preferences window
 - Add Quick Filter (/), navigation history (Alt+Left/Right), Directory Hotlist (Ctrl+D), and session restore
