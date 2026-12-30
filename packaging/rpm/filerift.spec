@@ -38,7 +38,7 @@ Ctrl+Q Quick Preview.
 %build
 npm ci
 npm run build
-cargo build --release -p filerift
+cargo build --release -p filerift --features custom-protocol
 
 %install
 install -Dm755 target/release/filerift %{buildroot}%{_bindir}/filerift
