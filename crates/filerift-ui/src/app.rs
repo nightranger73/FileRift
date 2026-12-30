@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -6,15 +6,17 @@ use egui::{
     Align, Color32, Context, FontId, Key, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2,
 };
 use filerift_core::{
-    DirectoryListing, FileEntry, MountPoint, PackFormat, SortField, SortOrder, compare_directories,
-    copy_entries, create_archive, create_directory, create_file, default_start_dir, delete_entries,
-    extract_archive_entries, format_archive_path, is_supported_archive, list_archive_directory,
-    list_directory, list_mounts, move_entries, open_with_system, rename_entry, split_archive_path,
+    DirectoryListing, FileEntry, MountPoint, PackFormat, ShellOutput, SortField, SortOrder,
+    calculate_dir_size, compare_directories, copy_entries, create_archive, create_directory,
+    create_file, default_start_dir, delete_entries, extract_archive_entries, format_archive_path,
+    is_supported_archive, list_archive_directory, list_directory, list_mounts, move_entries,
+    open_terminal_in, open_with_system, rename_entry, run_shell_command, split_archive_path,
     trash_entries,
 };
 
 use crate::editor::{EditorAction, EditorState};
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
+use crate::props_ui::{PropertiesUiState, PropsAction};
 use crate::rename_ui::{MultiRenameUiState, RenameUiAction};
 use crate::search_ui::{SearchAction, SearchUiState};
 use crate::settings::{
@@ -50,6 +52,7 @@ struct PaneState {
     filter: String,
     filter_open: bool,
     filter_focus: bool,
+    dir_sizes: HashMap<String, u64>,
 }
 
 impl PaneState {
@@ -68,6 +71,7 @@ impl PaneState {
             filter: String::new(),
             filter_open: false,
             filter_focus: false,
+            dir_sizes: HashMap::new(),
         }
     }
 
@@ -316,6 +320,7 @@ enum ContextAction {
     NewFolder,
     Trash,
     DeletePermanent,
+    Properties,
 }
 
 struct Toast {
@@ -337,6 +342,9 @@ pub struct FileRiftApp {
     f4_editor: EditorState,
     search_ui: SearchUiState,
     rename_ui: MultiRenameUiState,
+    props_ui: PropertiesUiState,
+    cmd_input: String,
+    cmd_output: Option<ShellOutput>,
     settings: AppSettings,
     settings_open: bool,
     about_open: bool,
@@ -386,6 +394,9 @@ impl FileRiftApp {
             f4_editor: EditorState::default(),
             search_ui: SearchUiState::default(),
             rename_ui: MultiRenameUiState::default(),
+            props_ui: PropertiesUiState::default(),
+            cmd_input: String::new(),
+            cmd_output: None,
             settings,
             settings_open: false,
             about_open: false,
@@ -773,14 +784,117 @@ impl FileRiftApp {
         }
     }
 
+    fn open_properties(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast(
+                "Properties are only available for local filesystem items.",
+                true,
+            );
+            return;
+        }
+        let entry = self
+            .pane(self.active)
+            .cursor_entry()
+            .filter(|e| !e.is_parent)
+            .cloned();
+        let Some(entry) = entry else {
+            self.set_toast("Select a file or folder for Properties (Alt+Enter).", true);
+            return;
+        };
+        if let Err(err) = self.props_ui.open_for(std::path::Path::new(&entry.path)) {
+            self.set_toast(err, true);
+        }
+    }
+
+    fn calculate_active_folder_sizes(&mut self) {
+        if self.pane(self.active).is_in_archive() {
+            self.set_toast(
+                "Folder size calculation is only available outside archives.",
+                true,
+            );
+            return;
+        }
+        let dirs: Vec<String> = self
+            .pane(self.active)
+            .visible_entries()
+            .into_iter()
+            .filter(|e| e.is_dir && !e.is_parent)
+            .map(|e| e.path.clone())
+            .collect();
+        let mut total = 0u64;
+        let mut count = 0usize;
+        for d in dirs {
+            if let Ok(sum) = calculate_dir_size(std::path::Path::new(&d)) {
+                self.pane_mut(self.active).dir_sizes.insert(d, sum.bytes);
+                total += sum.bytes;
+                count += 1;
+            }
+        }
+        self.set_toast(
+            format!("Calculated {count} folder(s): {}", format_bytes(total)),
+            false,
+        );
+    }
+
+    fn open_terminal_here(&mut self) {
+        let dir = if let Some((archive_path, _)) = split_archive_path(&self.pane(self.active).path)
+        {
+            archive_path
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/"))
+        } else {
+            PathBuf::from(&self.pane(self.active).path)
+        };
+        if let Err(err) = open_terminal_in(&dir) {
+            self.set_toast(err.to_string(), true);
+        }
+    }
+
+    fn execute_command_line(&mut self) {
+        let cmd = self.cmd_input.trim().to_string();
+        if cmd.is_empty() {
+            return;
+        }
+        let dir = if let Some((archive_path, _)) = split_archive_path(&self.pane(self.active).path)
+        {
+            archive_path
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/"))
+        } else {
+            PathBuf::from(&self.pane(self.active).path)
+        };
+        self.cmd_input.clear();
+        match run_shell_command(&dir, &cmd) {
+            Ok(out) => {
+                self.refresh_both(true);
+                if out.stdout.trim().is_empty() && out.stderr.trim().is_empty() {
+                    self.set_toast(
+                        format!("Ran `{cmd}` (exit {})", out.exit_code),
+                        out.exit_code != 0,
+                    );
+                } else {
+                    self.cmd_output = Some(out);
+                }
+            }
+            Err(err) => self.set_toast(err.to_string(), true),
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &Context) {
         if self.f4_editor.open
             || self.search_ui.open
             || self.rename_ui.open
+            || self.props_ui.open
+            || self.cmd_output.is_some()
             || self.settings_open
             || self.about_open
             || self.hotlist_open
         {
+            if self.cmd_output.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.cmd_output = None;
+            }
             if self.settings_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.settings_open = false;
             }
@@ -837,6 +951,9 @@ impl FileRiftApp {
             slash,
             ctrl_m,
             shift_f2,
+            alt_enter,
+            alt_shift_enter,
+            f9,
         ) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
@@ -846,7 +963,7 @@ impl FileRiftApp {
                 i.key_pressed(Key::Space) || i.key_pressed(Key::Insert),
                 ctrl && i.key_pressed(Key::A),
                 i.key_pressed(Key::Escape),
-                i.key_pressed(Key::Enter),
+                !i.modifiers.alt && i.key_pressed(Key::Enter),
                 i.key_pressed(Key::Backspace),
                 i.key_pressed(Key::F3),
                 !i.modifiers.shift && i.key_pressed(Key::F4),
@@ -873,6 +990,9 @@ impl FileRiftApp {
                 !ctrl && !i.modifiers.alt && i.key_pressed(Key::Slash),
                 ctrl && i.key_pressed(Key::M),
                 i.modifiers.shift && i.key_pressed(Key::F2),
+                i.modifiers.alt && !i.modifiers.shift && i.key_pressed(Key::Enter),
+                i.modifiers.alt && i.modifiers.shift && i.key_pressed(Key::Enter),
+                i.key_pressed(Key::F9),
             )
         });
 
@@ -1024,6 +1144,15 @@ impl FileRiftApp {
         if shift_f2 {
             self.run_compare_directories();
         }
+        if alt_enter {
+            self.open_properties();
+        }
+        if alt_shift_enter {
+            self.calculate_active_folder_sizes();
+        }
+        if f9 {
+            self.open_terminal_here();
+        }
     }
 
     fn render_menu_bar(&mut self, ctx: &Context, ui: &mut Ui) {
@@ -1079,6 +1208,15 @@ impl FileRiftApp {
                     self.open_delete_modal(true);
                 }
                 ui.separator();
+                if ui.button("Properties... (Alt+Enter)").clicked() {
+                    ui.close_menu();
+                    self.open_properties();
+                }
+                if ui.button("Open Terminal Here (F9)").clicked() {
+                    ui.close_menu();
+                    self.open_terminal_here();
+                }
+                ui.separator();
                 if ui.button("Quit").clicked() {
                     ui.close_menu();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1118,6 +1256,13 @@ impl FileRiftApp {
                 if ui.button("Compare Directories (Shift+F2)").clicked() {
                     ui.close_menu();
                     self.run_compare_directories();
+                }
+                if ui
+                    .button("Calculate Folder Sizes (Alt+Shift+Enter)")
+                    .clicked()
+                {
+                    ui.close_menu();
+                    self.calculate_active_folder_sizes();
                 }
             });
 
@@ -1781,7 +1926,13 @@ impl FileRiftApp {
                                 rx += size_w;
                                 {
                                     let size_str = if entry.is_dir {
-                                        "<DIR>".to_string()
+                                        if let Some(&bytes) =
+                                            self.pane(id).dir_sizes.get(&entry.path)
+                                        {
+                                            format_bytes(bytes)
+                                        } else {
+                                            "<DIR>".to_string()
+                                        }
                                     } else {
                                         format_bytes(entry.size)
                                     };
@@ -1939,6 +2090,11 @@ impl FileRiftApp {
                                                     Some((idx, ContextAction::DeletePermanent));
                                                 ui.close_menu();
                                             }
+                                            ui.separator();
+                                            if ui.button("Properties... (Alt+Enter)").clicked() {
+                                                ctx_action = Some((idx, ContextAction::Properties));
+                                                ui.close_menu();
+                                            }
                                         }
                                     }
                                 });
@@ -1972,6 +2128,7 @@ impl FileRiftApp {
                             ContextAction::NewFolder => self.open_mkdir_modal(),
                             ContextAction::Trash => self.open_delete_modal(false),
                             ContextAction::DeletePermanent => self.open_delete_modal(true),
+                            ContextAction::Properties => self.open_properties(),
                         }
                     }
 
@@ -2795,6 +2952,28 @@ impl eframe::App for FileRiftApp {
         });
 
         egui::TopBottomPanel::bottom("fn_bar").show(ctx, |ui| {
+            // Integrated Command Line bar (Double Commander style)
+            ui.horizontal(|ui| {
+                let prompt_dir = self.pane(self.active).tab_title();
+                ui.monospace(format!("{prompt_dir} $"));
+                let resp = ui.add_sized(
+                    [(ui.available_width() - 108.0).max(120.0), 22.0],
+                    egui::TextEdit::singleline(&mut self.cmd_input)
+                        .hint_text("Run shell command in active pane... (Enter)")
+                        .font(egui::TextStyle::Monospace),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    self.execute_command_line();
+                }
+                if ui
+                    .small_button("F9 Terminal")
+                    .on_hover_text("Open system terminal in active directory (F9)")
+                    .clicked()
+                {
+                    self.open_terminal_here();
+                }
+            });
+            ui.separator();
             ui.add_space(2.0);
             self.render_fn_bar(ctx, ui);
             ui.add_space(2.0);
@@ -2853,6 +3032,47 @@ impl eframe::App for FileRiftApp {
                 self.set_toast(format!("Multi-Rename: renamed {n} item(s)."), false);
             }
             RenameUiAction::Error(err) => self.set_toast(err, true),
+        }
+        if let PropsAction::PermissionsChanged = self.props_ui.render_window(ctx) {
+            self.refresh_both(true);
+        }
+        if let Some(out) = self.cmd_output.clone() {
+            let mut open = true;
+            egui::Window::new(format!(
+                "Command Output — {} (exit {})",
+                out.command, out.exit_code
+            ))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size([620.0, 340.0])
+            .show(ctx, |ui| {
+                ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if !out.stdout.is_empty() {
+                            ui.add(
+                                egui::Label::new(RichText::new(&out.stdout).monospace().small())
+                                    .selectable(true),
+                            );
+                        }
+                        if !out.stderr.is_empty() {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&out.stderr)
+                                        .monospace()
+                                        .small()
+                                        .color(ui.visuals().error_fg_color),
+                                )
+                                .selectable(true),
+                            );
+                        }
+                    });
+            });
+            if !open {
+                self.cmd_output = None;
+            }
         }
         self.render_settings_window(ctx);
         self.render_hotlist_window(ctx);
