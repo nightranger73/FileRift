@@ -12,6 +12,7 @@ use filerift_core::{
 };
 
 use crate::icons::{IconKind, draw_icon, format_bytes, icon_button};
+use crate::theme::apply_theme_preference;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaneId {
@@ -137,6 +138,7 @@ pub struct FileRiftApp {
     show_hidden: bool,
     quick_view: bool,
     theme: ThemePreference,
+    theme_source: Option<String>,
     modal: Option<ModalState>,
     modal_just_opened: bool,
     toast: Option<Toast>,
@@ -144,7 +146,7 @@ pub struct FileRiftApp {
 
 impl FileRiftApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_theme(ThemePreference::System);
+        let theme_source = apply_theme_preference(&cc.egui_ctx, ThemePreference::System);
         let start = default_start_dir();
         let mounts = list_mounts();
         let mut left = PaneState::new(start.clone());
@@ -160,6 +162,7 @@ impl FileRiftApp {
             show_hidden: false,
             quick_view: false,
             theme: ThemePreference::System,
+            theme_source,
             modal: None,
             modal_just_opened: false,
             toast: None,
@@ -523,21 +526,19 @@ impl FileRiftApp {
                     ThemePreference::Light => (IconKind::Sun, "Light"),
                     ThemePreference::Dark => (IconKind::Moon, "Dark"),
                 };
-                if icon_button(
-                    ui,
-                    theme_icon,
-                    theme_label,
-                    false,
-                    "Switch theme: System / Light / Dark",
-                )
-                .clicked()
-                {
+                let tooltip = match (&self.theme, &self.theme_source) {
+                    (ThemePreference::System, Some(src)) => {
+                        format!("Active: {src} — click to switch System / Light / Dark")
+                    }
+                    _ => "Switch theme: System (Qt6) / Light / Dark".to_string(),
+                };
+                if icon_button(ui, theme_icon, theme_label, false, &tooltip).clicked() {
                     self.theme = match self.theme {
                         ThemePreference::System => ThemePreference::Light,
                         ThemePreference::Light => ThemePreference::Dark,
                         ThemePreference::Dark => ThemePreference::System,
                     };
-                    ctx.set_theme(self.theme);
+                    self.theme_source = apply_theme_preference(ctx, self.theme);
                 }
             });
         });
@@ -547,7 +548,7 @@ impl FileRiftApp {
         let is_active = self.active == id;
         let visuals = ui.visuals().clone();
         let border_stroke = if is_active {
-            Stroke::new(1.5_f32, visuals.selection.stroke.color)
+            Stroke::new(1.5_f32, visuals.selection.bg_fill)
         } else {
             visuals.widgets.noninteractive.bg_stroke
         };
@@ -719,14 +720,16 @@ impl FileRiftApp {
                                 .rect_filled(row_rect, 0.0, ui.visuals().faint_bg_color);
                         }
 
-                        let fg = if is_selected {
+                        let fg = if is_cursor {
+                            ui.visuals().selection.stroke.color
+                        } else if is_selected {
                             selected_fg
-                        } else if is_cursor {
-                            ui.visuals().strong_text_color()
                         } else {
                             ui.visuals().text_color()
                         };
-                        let muted = if is_selected {
+                        let muted = if is_cursor {
+                            ui.visuals().selection.stroke.color
+                        } else if is_selected {
                             selected_fg
                         } else {
                             ui.visuals().weak_text_color()
