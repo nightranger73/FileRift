@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, CoreResult};
@@ -167,6 +169,167 @@ pub fn create_directory(parent: &Path, name: &str) -> CoreResult<PathBuf> {
     Ok(target)
 }
 
+pub fn create_file(parent: &Path, name: &str) -> CoreResult<PathBuf> {
+    if !parent.is_dir() {
+        return Err(CoreError::NotADirectory(parent.display().to_string()));
+    }
+    let valid = validate_entry_name(name)?;
+    let target = parent.join(valid);
+    if target.exists() {
+        return Err(CoreError::AlreadyExists(target.display().to_string()));
+    }
+    fs::File::create(&target)?;
+    Ok(target)
+}
+
+pub fn open_with_system(path: &Path) -> CoreResult<()> {
+    if !path.exists() {
+        return Err(CoreError::NotFound(path.display().to_string()));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open").arg(path).spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(path).spawn()?;
+    }
+    #[cfg(windows)]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(path)
+            .spawn()?;
+    }
+    Ok(())
+}
+
+/// Move entries to the system Trash (FreeDesktop Trash Spec on Linux, Recycle Bin on Windows).
+pub fn trash_entries(paths: &[PathBuf]) -> CoreResult<OpSummary> {
+    #[cfg(unix)]
+    {
+        let trash_dir = freedesktop_trash_dir()?;
+        trash_entries_to_dir(paths, &trash_dir)
+    }
+
+    #[cfg(windows)]
+    {
+        let mut processed = 0usize;
+        for path in paths {
+            let meta = fs::symlink_metadata(path)
+                .map_err(|_| CoreError::NotFound(path.display().to_string()))?;
+            let p_str = path.to_string_lossy().replace('\'', "''");
+            let script = if meta.is_dir() {
+                format!(
+                    "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{p_str}','OnlyErrorDialogs','SendToRecycleBin')"
+                )
+            } else {
+                format!(
+                    "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{p_str}','OnlyErrorDialogs','SendToRecycleBin')"
+                )
+            };
+            let status = Command::new("powershell")
+                .args(["-NoProfile", "-Command", &script])
+                .status()?;
+            if !status.success() {
+                return Err(CoreError::Io(std::io::Error::other(
+                    "Failed to move item to Windows Recycle Bin",
+                )));
+            }
+            processed += 1;
+        }
+        Ok(OpSummary {
+            processed,
+            bytes: 0,
+        })
+    }
+}
+
+#[cfg(unix)]
+fn freedesktop_trash_dir() -> CoreResult<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+        && !xdg.is_empty()
+    {
+        return Ok(PathBuf::from(xdg).join("Trash"));
+    }
+    let home = std::env::var_os("HOME")
+        .ok_or_else(|| CoreError::NotFound("HOME environment variable".to_string()))?;
+    Ok(PathBuf::from(home).join(".local/share/Trash"))
+}
+
+#[cfg(unix)]
+fn trash_entries_to_dir(paths: &[PathBuf], trash_dir: &Path) -> CoreResult<OpSummary> {
+    let files_dir = trash_dir.join("files");
+    let info_dir = trash_dir.join("info");
+    fs::create_dir_all(&files_dir)?;
+    fs::create_dir_all(&info_dir)?;
+
+    let mut processed = 0usize;
+    let deletion_date = Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+
+    for path in paths {
+        let meta = fs::symlink_metadata(path)
+            .map_err(|_| CoreError::NotFound(path.display().to_string()))?;
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let base_name = path
+            .file_name()
+            .ok_or_else(|| CoreError::InvalidName(path.display().to_string()))?
+            .to_string_lossy()
+            .into_owned();
+
+        // Pick a unique collision-free name inside Trash/files and Trash/info
+        let mut candidate = base_name.clone();
+        let mut counter = 1usize;
+        while files_dir.join(&candidate).exists()
+            || info_dir.join(format!("{candidate}.trashinfo")).exists()
+        {
+            candidate = format!("{base_name}.{counter}");
+            counter += 1;
+        }
+
+        let trash_file = files_dir.join(&candidate);
+        let trash_info = info_dir.join(format!("{candidate}.trashinfo"));
+
+        let encoded_path = percent_encode_trash_path(&canonical.to_string_lossy());
+        let info_content =
+            format!("[Trash Info]\nPath={encoded_path}\nDeletionDate={deletion_date}\n");
+        fs::write(&trash_info, info_content)?;
+
+        if fs::rename(path, &trash_file).is_err() {
+            // Cross-device fallback
+            if let Err(err) = copy_recursive(path, &trash_file, true) {
+                let _ = fs::remove_file(&trash_info);
+                return Err(err);
+            }
+            if meta.file_type().is_dir() {
+                fs::remove_dir_all(path)?;
+            } else {
+                fs::remove_file(path)?;
+            }
+        }
+        processed += 1;
+    }
+
+    Ok(OpSummary {
+        processed,
+        bytes: 0,
+    })
+}
+
+#[cfg(unix)]
+fn percent_encode_trash_path(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 pub fn delete_entries(paths: &[PathBuf]) -> CoreResult<OpSummary> {
     let mut processed = 0usize;
     for path in paths {
@@ -228,6 +391,26 @@ mod tests {
         // Delete
         let deleted = delete_entries(&[src_dir, dst_dir]).expect("delete");
         assert_eq!(deleted.processed, 2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn creates_file_and_moves_to_freedesktop_trash() {
+        let root = make_temp_dir("trash");
+        let trash_dir = root.join("Trash");
+        let file = create_file(&root, "draft note.txt").expect("create file");
+        fs::write(&file, b"trash me").expect("write");
+
+        let res = trash_entries_to_dir(std::slice::from_ref(&file), &trash_dir).expect("trash");
+        assert_eq!(res.processed, 1);
+        assert!(!file.exists());
+        assert!(trash_dir.join("files/draft note.txt").exists());
+        let info =
+            fs::read_to_string(trash_dir.join("info/draft note.txt.trashinfo")).expect("trashinfo");
+        assert!(info.contains("[Trash Info]"));
+        assert!(info.contains("draft%20note.txt"));
 
         let _ = fs::remove_dir_all(&root);
     }
