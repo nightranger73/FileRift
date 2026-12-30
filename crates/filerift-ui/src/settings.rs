@@ -84,6 +84,50 @@ impl PaneColors {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub label: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SessionState {
+    pub left_tabs: Vec<String>,
+    pub left_active: usize,
+    pub right_tabs: Vec<String>,
+    pub right_active: usize,
+}
+
+impl SessionState {
+    pub fn session_path() -> Option<PathBuf> {
+        AppSettings::config_dir().map(|d| d.join("session.json"))
+    }
+
+    pub fn load() -> Option<Self> {
+        let path = Self::session_path()?;
+        let raw = fs::read_to_string(path).ok()?;
+        let session: Self = serde_json::from_str(&raw).ok()?;
+        if session.left_tabs.is_empty() && session.right_tabs.is_empty() {
+            None
+        } else {
+            Some(session)
+        }
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let Some(path) = Self::session_path() else {
+            return Err("Could not determine config directory.".to_string());
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(path, json).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -95,6 +139,7 @@ pub struct AppSettings {
     pub list_font: FontFamilyChoice,
     pub icon_size: f32,
     pub show_hidden: bool,
+    pub bookmarks: Vec<Bookmark>,
 }
 
 impl Default for AppSettings {
@@ -108,26 +153,30 @@ impl Default for AppSettings {
             list_font: FontFamilyChoice::Proportional,
             icon_size: 14.0,
             show_hidden: false,
+            bookmarks: Vec::new(),
         }
     }
 }
 
 impl AppSettings {
-    pub fn config_path() -> Option<PathBuf> {
+    pub fn config_dir() -> Option<PathBuf> {
         #[cfg(windows)]
         {
-            std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("filerift/settings.json"))
+            std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("filerift"))
         }
         #[cfg(not(windows))]
         {
             if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
                 && !xdg.is_empty()
             {
-                return Some(PathBuf::from(xdg).join("filerift/settings.json"));
+                return Some(PathBuf::from(xdg).join("filerift"));
             }
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".config/filerift/settings.json"))
+            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/filerift"))
         }
+    }
+
+    pub fn config_path() -> Option<PathBuf> {
+        Self::config_dir().map(|d| d.join("settings.json"))
     }
 
     pub fn load() -> Self {
