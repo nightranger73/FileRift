@@ -1,0 +1,15 @@
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum CoreError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("Path does not exist: {0}")]
+    NotFound(String),
+
+    #[error("Path is not a directory: {0}")]
+    NotADirectory(String),
+}
+
+pub type CoreResult<T> = Result<T, CoreError>;
