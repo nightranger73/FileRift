@@ -27,6 +27,7 @@ pub struct FileEntry {
     pub is_hidden: bool,
     pub size: u64,
     pub modified_iso: Option<String>,
+    pub attributes: String,
     pub extension: Option<String>,
     pub kind: FileKind,
 }
