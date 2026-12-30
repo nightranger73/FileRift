@@ -8,6 +8,7 @@ pub mod mounts;
 pub mod office;
 pub mod ops;
 pub mod preview;
+pub mod search;
 
 pub use archive::{
     ArchiveFormat, PackFormat, create_archive, detect_archive_format, extract_archive_entries,
@@ -26,3 +27,4 @@ pub use ops::{
     open_with_system, rename_entry, trash_entries,
 };
 pub use preview::{DocBlock, DocSpan, ImagePreview, PreviewContent, PreviewData, load_preview};
+pub use search::{SearchHit, SearchQuery, glob_match, run_search};
