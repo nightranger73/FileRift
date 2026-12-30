@@ -1,0 +1,13 @@
+[package]
+name = "filerift-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Core filesystem, VFS, archive, and file-type detection engine for FileRift"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
