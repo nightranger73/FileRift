@@ -4,7 +4,8 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 
 ## Current Features (`v0.1.4`)
 
-- **Dual-pane keyboard-first UI**: independent sortable panes (Name, Ext, Size, Modified), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
+- **Dual-pane keyboard-first UI with multi-tabs**: independent sortable panes (Name, Ext, Size, Modified), multiple tabs per pane (`Ctrl+T` / `Ctrl+W` / `Ctrl+PgDn`), menu bar (`File`, `View`, `Tabs`, `Settings`, `Help`), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
+- **Persistent Preferences (`Ctrl+,`)**: customize panel colors (or sync from active Qt6/system theme), UI/monospace font sizes, file list font family, and icon size (`12–26 px`), saved automatically to `~/.config/filerift/settings.json`.
 - **Flat monochromatic vector icons**: crisp `egui::Painter` icons for toolbar actions and file types that automatically adapt to your active theme.
 - **Native system & Linux Qt6 theme integration**: automatically reads your active Qt6 color scheme (`qt6ct`, `kdeglobals`, `Kvantum`) with automatic light/dark detection, plus a manual `System` / `Light` / `Dark` switcher.
 - **Full file operations & multi-selection**: `Space`/`Insert`/`Ctrl+Click`/`Ctrl+A` multi-selection, `F5` Copy, `F6` Move, `Shift+F6` Rename, `F7` MkDir, `F8`/`Delete` Delete.
@@ -46,6 +47,9 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `Ctrl+H` | Toggle hidden files |
 | `Ctrl+R` | Refresh active pane |
 | `Ctrl+U` | Swap left and right panes |
+| `Ctrl+T` / `Ctrl+W` | New tab / Close active tab |
+| `Ctrl+PgDn` | Switch to next tab in active pane |
+| `Ctrl+,` | Open Preferences / Settings window |
 
 ## Roadmap
 
