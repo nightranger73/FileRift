@@ -3,6 +3,7 @@
 mod app;
 mod editor;
 mod icons;
+mod props_ui;
 mod rename_ui;
 mod search_ui;
 mod settings;
