@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.2.1`)
+## Current Features (`v0.2.2`)
 
 - **Dual-pane keyboard-first UI with multi-tabs**: independent sortable panes (Name, Ext, Size, Modified), multiple tabs per pane (`Ctrl+T` / `Ctrl+W` / `Ctrl+PgDn`), menu bar (`File`, `View`, `Tabs`, `Settings`, `Help`), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Persistent Preferences (`Ctrl+,`)**: customize panel colors (or sync from active Qt6/system theme), UI/monospace font sizes, file list font family, and icon size (`12–26 px`), saved automatically to `~/.config/filerift/settings.json`.
@@ -29,6 +29,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
   - Instant inline Quick Filter (`/`) to filter entries live as you type.
   - Persistent Directory Hotlist / Bookmarks (`Ctrl+D` + `Bookmarks` menu).
   - Automatic session save/restore (`~/.config/filerift/session.json`) of all open tabs across both panes.
+- **Advanced Recursive File Search (`Alt+F7`)**: non-blocking background search with wildcard globs (`*`, `?`) or substring matching, optional full-text content grep (with line numbers and snippets), Stop/cancel support, and one-click `Go to File`, `View (F3)`, or `Edit (F4)`.
 - **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
 
 ## Keyboard Shortcuts
@@ -46,7 +47,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `F5` | Copy to opposite pane (or Extract when inside an archive) |
 | `Alt+F5` | Pack selected items to `.zip`, `.tar.gz`, or `.7z` |
 | `F6` / `Shift+F6` | Move to opposite pane / Rename in place |
-| `F7` | Create new directory |
+| `F7` / `Alt+F7` | Create new directory / Open recursive File Search & Grep |
 | `F8` / `Shift+F8` | Move selected item(s) to system Trash / Delete permanently |
 | `Ctrl+Q` | Toggle Quick Preview in opposite pane |
 | `Ctrl+H` | Toggle hidden files |
@@ -69,7 +70,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - [x] **Milestone 6**: Built-in `F4` Editor with syntax highlighting and save/search
 - [x] **Milestone 7**: Multi-tabs, menu bar, Preferences, Quick Filter (`/`), history (`Alt+Left`/`Right`), Directory Hotlist (`Ctrl+D`), and session restore
 - [x] **Milestone 8**: Right-click context menu, open with system app, `Shift+F4` new file, Trash (`F8`) vs permanent delete (`Shift+F8`)
-- [ ] **Milestone 9**: Advanced recursive file search (`Alt+F7` with glob/regex and content grep)
+- [x] **Milestone 9**: Advanced recursive file search (`Alt+F7` with glob/regex and content grep)
 - [ ] **Milestone 10**: Multi-Rename Tool (`Ctrl+M`) and Compare Directories (`Shift+F2`)
 - [ ] **Milestone 11**: File properties & permissions (`Alt+Enter`), folder size calculation, SHA256/MD5 checksums, Command Line bar & Open Terminal (`F9`)
 
