@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.2.3`)
+## Current Features (`v0.2.4`)
 
 - **Dual-pane keyboard-first UI with multi-tabs**: independent sortable panes (Name, Ext, Size, Modified), multiple tabs per pane (`Ctrl+T` / `Ctrl+W` / `Ctrl+PgDn`), menu bar (`File`, `View`, `Tabs`, `Settings`, `Help`), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Persistent Preferences (`Ctrl+,`)**: customize panel colors (or sync from active Qt6/system theme), UI/monospace font sizes, file list font family, and icon size (`12–26 px`), saved automatically to `~/.config/filerift/settings.json`.
@@ -33,6 +33,10 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - **Multi-Rename Tool (`Ctrl+M`) & Compare Directories (`Shift+F2`)**:
   - Batch rename with `[N]` (name), `[E]` (extension), `[C]` (padded counter) masks, Search & Replace, Case transforms (`lower`/`UPPER`/`Title`), conflict detection, and live preview.
   - Side-by-side directory comparison highlighting unique, differently-sized, or newer files in both panes.
+- **Properties, Permissions, Checksums, Folder Sizing & Integrated Command Line**:
+  - `Alt+Enter` Properties dialog with interactive POSIX `r/w/x` (`chmod`) permissions editor, symlink target display, recursive folder size calculator, and pure-Rust **SHA-256 & MD5** checksum computation with clipboard copy.
+  - `Alt+Shift+Enter` calculates recursive sizes of all folders in the active pane directly in the `Size` column.
+  - Integrated Double Commander-style **Command Line bar** at the bottom (`Enter` executes in active directory with captured output viewer) and **`F9` Open Terminal Here**.
 - **Packaging & CI workflows**: GitHub Actions for `.deb`, `.rpm` (Fedora & openSUSE), `.AppImage`, Windows NSIS installer, and Arch Linux `PKGBUILD`.
 
 ## Keyboard Shortcuts
@@ -60,6 +64,9 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `Ctrl+PgDn` | Switch to next tab in active pane |
 | `Ctrl+M` | Open Multi-Rename Tool for selected items |
 | `Shift+F2` | Compare Left & Right directories (select differing/unique files) |
+| `Alt+Enter` | Open File/Folder Properties, POSIX `chmod` editor, and SHA-256/MD5 checksums |
+| `Alt+Shift+Enter` | Calculate recursive sizes of all folders in active pane |
+| `F9` | Open system terminal in active pane directory |
 | `Ctrl+,` | Open Preferences / Settings window |
 | `Ctrl+D` | Open Directory Hotlist / Bookmarks |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward in tab history |
@@ -77,7 +84,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 - [x] **Milestone 8**: Right-click context menu, open with system app, `Shift+F4` new file, Trash (`F8`) vs permanent delete (`Shift+F8`)
 - [x] **Milestone 9**: Advanced recursive file search (`Alt+F7` with glob/regex and content grep)
 - [x] **Milestone 10**: Multi-Rename Tool (`Ctrl+M`) and Compare Directories (`Shift+F2`)
-- [ ] **Milestone 11**: File properties & permissions (`Alt+Enter`), folder size calculation, SHA256/MD5 checksums, Command Line bar & Open Terminal (`F9`)
+- [x] **Milestone 11**: File properties & permissions (`Alt+Enter`), folder size calculation, SHA256/MD5 checksums, Command Line bar & Open Terminal (`F9`)
 
 ## Building from Source
 
