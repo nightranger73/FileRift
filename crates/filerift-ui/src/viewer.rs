@@ -25,6 +25,7 @@ pub struct ViewerState {
     pub texture: Option<TextureHandle>,
     pub print_page: bool,
     pub show_raw: bool,
+    pub word_wrap: bool,
     pub zoom: ImageZoom,
     pub active_sheet: usize,
     pub video_seek_secs: f64,
@@ -39,6 +40,7 @@ impl Default for ViewerState {
             texture: None,
             print_page: true,
             show_raw: false,
+            word_wrap: true,
             zoom: ImageZoom::Fit,
             active_sheet: 0,
             video_seek_secs: 1.0,
@@ -177,7 +179,9 @@ impl ViewerState {
                         ui.selectable_value(&mut self.show_raw, false, "Print View");
                         ui.selectable_value(&mut self.show_raw, true, "Raw Source");
                     }
-                    if !self.show_raw {
+                    if self.show_raw {
+                        ui.checkbox(&mut self.word_wrap, "Word Wrap");
+                    } else {
                         ui.checkbox(&mut self.print_page, "Paper Sheet");
                     }
                 }
@@ -189,6 +193,7 @@ impl ViewerState {
                 PreviewContent::PlainText { truncated, .. } => {
                     ui.separator();
                     ui.checkbox(&mut self.print_page, "Paper Sheet");
+                    ui.checkbox(&mut self.word_wrap, "Word Wrap");
                     if *truncated {
                         ui.small("(truncated at 1 MB)");
                     }
@@ -456,24 +461,64 @@ impl ViewerState {
     }
 
     fn render_text_body(&self, ui: &mut Ui, id_salt: &str, text: &str) {
-        ScrollArea::both()
-            .id_salt((id_salt, "txt"))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.print_page {
-                    render_paper_sheet(ui, |ui, ink| {
+        let view_w = (ui.available_width() - 14.0).max(160.0);
+        if self.word_wrap {
+            ScrollArea::vertical()
+                .id_salt((id_salt, "txt_wrap"))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if self.print_page {
+                        render_paper_sheet(ui, view_w, |ui, ink, _content_w| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(text).monospace().size(12.5).color(ink),
+                                )
+                                .wrap()
+                                .selectable(true),
+                            );
+                        });
+                    } else {
+                        ui.set_max_width(view_w);
                         ui.add(
-                            egui::Label::new(RichText::new(text).monospace().size(12.5).color(ink))
+                            egui::Label::new(RichText::new(text).monospace().size(12.5))
+                                .wrap()
                                 .selectable(true),
                         );
-                    });
-                } else {
-                    ui.add(
-                        egui::Label::new(RichText::new(text).monospace().size(12.5))
-                            .selectable(true),
-                    );
-                }
-            });
+                    }
+                });
+        } else {
+            ScrollArea::both()
+                .id_salt((id_salt, "txt_nowrap"))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if self.print_page {
+                        let paper_bg = Color32::from_rgb(255, 255, 255);
+                        let ink = Color32::from_rgb(17, 24, 39);
+                        let border = Color32::from_rgb(203, 213, 225);
+                        Frame::new()
+                            .fill(paper_bg)
+                            .stroke(Stroke::new(1.0_f32, border))
+                            .corner_radius(3.0)
+                            .inner_margin(Margin::symmetric(20, 16))
+                            .outer_margin(Margin::symmetric(4, 6))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(text).monospace().size(12.5).color(ink),
+                                    )
+                                    .extend()
+                                    .selectable(true),
+                                );
+                            });
+                    } else {
+                        ui.add(
+                            egui::Label::new(RichText::new(text).monospace().size(12.5))
+                                .extend()
+                                .selectable(true),
+                        );
+                    }
+                });
+        }
     }
 
     fn render_document_body(
@@ -484,18 +529,29 @@ impl ViewerState {
         blocks: &[DocBlock],
     ) {
         let use_paper = self.print_page;
+        let view_w = (ui.available_width() - 14.0).max(160.0);
         ScrollArea::vertical()
             .id_salt((id_salt, "doc"))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if use_paper {
-                    render_paper_sheet(ui, |ui, ink| {
-                        render_doc_blocks(ui, title, blocks, ink, Color32::from_rgb(241, 245, 249));
+                    render_paper_sheet(ui, view_w, |ui, ink, content_w| {
+                        render_doc_blocks(
+                            ui,
+                            id_salt,
+                            title,
+                            blocks,
+                            ink,
+                            Color32::from_rgb(241, 245, 249),
+                            content_w,
+                        );
                     });
                 } else {
                     let ink = ui.visuals().text_color();
                     let code_bg = ui.visuals().faint_bg_color;
-                    render_doc_blocks(ui, title, blocks, ink, code_bg);
+                    let content_w = (view_w - 8.0).max(120.0);
+                    ui.set_max_width(content_w);
+                    render_doc_blocks(ui, id_salt, title, blocks, ink, code_bg, content_w);
                 }
             });
     }
@@ -528,27 +584,34 @@ impl ViewerState {
     }
 }
 
-fn render_paper_sheet(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, Color32)) {
+fn render_paper_sheet(ui: &mut Ui, view_w: f32, add_contents: impl FnOnce(&mut Ui, Color32, f32)) {
     let paper_bg = Color32::from_rgb(255, 255, 255);
     let ink = Color32::from_rgb(17, 24, 39);
     let border = Color32::from_rgb(203, 213, 225);
     let stripe_bg = Color32::from_rgb(241, 245, 249);
 
-    let max_page_w = ui.available_width().clamp(260.0, 780.0);
+    let pad_x: i8 = if view_w < 420.0 { 14 } else { 24 };
+    let outer_x: i8 = 6;
+    let max_page_w = (view_w - f32::from(outer_x) * 2.0).clamp(140.0, 780.0);
+    let content_w = (max_page_w - f32::from(pad_x) * 2.0 - 2.0).max(100.0);
+
     ui.vertical_centered(|ui| {
-        ui.set_max_width(max_page_w);
+        ui.set_max_width(max_page_w + f32::from(outer_x) * 2.0);
         Frame::new()
             .fill(paper_bg)
             .stroke(Stroke::new(1.0_f32, border))
             .corner_radius(3.0)
-            .inner_margin(Margin::symmetric(28, 24))
-            .outer_margin(Margin::symmetric(6, 10))
+            .inner_margin(Margin::symmetric(pad_x, 20))
+            .outer_margin(Margin::symmetric(outer_x, 8))
             .show(ui, |ui| {
                 // Ensure striped tables and separators stay legible on white paper even in dark mode
                 ui.visuals_mut().faint_bg_color = stripe_bg;
                 ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
+                ui.set_width(content_w);
+                ui.set_max_width(content_w);
                 ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                    add_contents(ui, ink);
+                    ui.set_max_width(content_w);
+                    add_contents(ui, ink, content_w);
                 });
             });
     });
@@ -556,10 +619,12 @@ fn render_paper_sheet(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, Color32)) 
 
 fn render_doc_blocks(
     ui: &mut Ui,
+    id_salt: &str,
     title: Option<&str>,
     blocks: &[DocBlock],
     ink: Color32,
     code_bg: Color32,
+    content_w: f32,
 ) {
     let muted = Color32::from_rgba_unmultiplied(ink.r(), ink.g(), ink.b(), 175);
     let accent = Color32::from_rgb(2, 132, 199);
@@ -567,7 +632,7 @@ fn render_doc_blocks(
     if let Some(t) = title {
         let first_is_h1 = matches!(blocks.first(), Some(DocBlock::Heading { level: 1, .. }));
         if !first_is_h1 && !t.is_empty() {
-            ui.label(RichText::new(t).size(20.0).strong().color(ink));
+            ui.add(egui::Label::new(RichText::new(t).size(20.0).strong().color(ink)).wrap());
             ui.add_space(6.0);
         }
     }
@@ -583,14 +648,15 @@ fn render_doc_blocks(
                     _ => 13.5,
                 };
                 ui.add_space(if *level <= 2 { 10.0 } else { 6.0 });
-                ui.label(RichText::new(text).size(size).strong().color(ink));
+                ui.add(egui::Label::new(RichText::new(text).size(size).strong().color(ink)).wrap());
                 if *level <= 2 {
                     ui.separator();
                 }
                 ui.add_space(4.0);
             }
             DocBlock::Paragraph(spans) => {
-                ui.add(egui::Label::new(build_spans_job(spans, ink, code_bg)).wrap());
+                let job = build_spans_job(spans, ink, code_bg, content_w);
+                ui.add(egui::Label::new(job).wrap());
                 ui.add_space(6.0);
             }
             DocBlock::ListItem {
@@ -598,15 +664,20 @@ fn render_doc_blocks(
                 index,
                 spans,
             } => {
+                let item_w = (content_w - 28.0).max(80.0);
                 ui.horizontal_top(|ui| {
-                    ui.add_space(12.0);
+                    ui.add_space(10.0);
                     let marker = if *ordered {
                         format!("{index}.")
                     } else {
                         "•".to_string()
                     };
                     ui.label(RichText::new(marker).strong().color(accent));
-                    ui.add(egui::Label::new(build_spans_job(spans, ink, code_bg)).wrap());
+                    ui.vertical(|ui| {
+                        ui.set_max_width(item_w);
+                        let job = build_spans_job(spans, ink, code_bg, item_w);
+                        ui.add(egui::Label::new(job).wrap());
+                    });
                 });
                 ui.add_space(3.0);
             }
@@ -616,7 +687,8 @@ fn render_doc_blocks(
                     .stroke(Stroke::new(1.0_f32, accent))
                     .inner_margin(Margin::symmetric(10, 6))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(text).italics().color(muted));
+                        ui.set_max_width((content_w - 22.0).max(80.0));
+                        ui.add(egui::Label::new(RichText::new(text).italics().color(muted)).wrap());
                     });
                 ui.add_space(6.0);
             }
@@ -629,15 +701,23 @@ fn render_doc_blocks(
                     .corner_radius(3.0)
                     .inner_margin(Margin::symmetric(10, 8))
                     .show(ui, |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(code.trim_end())
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(ink),
-                            )
-                            .selectable(true),
-                        );
+                        let inner_code_w = (content_w - 20.0).max(80.0);
+                        ui.set_max_width(inner_code_w);
+                        ScrollArea::horizontal()
+                            .id_salt((id_salt, "code", idx))
+                            .max_width(inner_code_w)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(code.trim_end())
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(ink),
+                                    )
+                                    .extend()
+                                    .selectable(true),
+                                );
+                            });
                     });
                 ui.add_space(6.0);
             }
@@ -646,22 +726,29 @@ fn render_doc_blocks(
                     .stroke(Stroke::new(1.0_f32, muted))
                     .inner_margin(Margin::same(6))
                     .show(ui, |ui| {
-                        egui::Grid::new(("doc_table", idx))
-                            .striped(true)
-                            .spacing([12.0, 4.0])
+                        let inner_tbl_w = (content_w - 14.0).max(80.0);
+                        ui.set_max_width(inner_tbl_w);
+                        ScrollArea::horizontal()
+                            .id_salt((id_salt, "tbl", idx))
+                            .max_width(inner_tbl_w)
                             .show(ui, |ui| {
-                                if !headers.is_empty() {
-                                    for h in headers {
-                                        ui.label(RichText::new(h).strong().color(ink));
-                                    }
-                                    ui.end_row();
-                                }
-                                for row in rows {
-                                    for cell in row {
-                                        ui.label(RichText::new(cell).color(ink));
-                                    }
-                                    ui.end_row();
-                                }
+                                egui::Grid::new((id_salt, "doc_table", idx))
+                                    .striped(true)
+                                    .spacing([12.0, 4.0])
+                                    .show(ui, |ui| {
+                                        if !headers.is_empty() {
+                                            for h in headers {
+                                                ui.label(RichText::new(h).strong().color(ink));
+                                            }
+                                            ui.end_row();
+                                        }
+                                        for row in rows {
+                                            for cell in row {
+                                                ui.label(RichText::new(cell).color(ink));
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
                             });
                     });
                 ui.add_space(8.0);
@@ -675,8 +762,9 @@ fn render_doc_blocks(
     }
 }
 
-fn build_spans_job(spans: &[DocSpan], ink: Color32, code_bg: Color32) -> LayoutJob {
+fn build_spans_job(spans: &[DocSpan], ink: Color32, code_bg: Color32, max_width: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
+    job.wrap.max_width = max_width;
     for span in spans {
         let family = if span.code {
             FontFamily::Monospace
