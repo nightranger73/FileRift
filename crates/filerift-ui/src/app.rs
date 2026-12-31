@@ -346,6 +346,7 @@ pub struct FileRiftApp {
     rename_ui: MultiRenameUiState,
     props_ui: PropertiesUiState,
     cmd_input: String,
+    cmd_focus_requested: bool,
     cmd_output: Option<ShellOutput>,
     settings: AppSettings,
     settings_open: bool,
@@ -398,6 +399,7 @@ impl FileRiftApp {
             rename_ui: MultiRenameUiState::default(),
             props_ui: PropertiesUiState::default(),
             cmd_input: String::new(),
+            cmd_focus_requested: false,
             cmd_output: None,
             settings,
             settings_open: false,
@@ -914,13 +916,41 @@ impl FileRiftApp {
             }
             return;
         }
-        if self.modal.is_some() || ctx.wants_keyboard_input() {
+        if self.modal.is_some() {
+            return;
+        }
+
+        // Tab MUST always switch strictly between Left and Right panes (never cycle widget focus)
+        let tab_consumed = ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, Key::Tab)
+                || i.consume_key(egui::Modifiers::SHIFT, Key::Tab)
+        });
+        if tab_consumed {
+            ctx.memory_mut(|m| {
+                if let Some(focused) = m.focused() {
+                    m.surrender_focus(focused);
+                }
+            });
+            self.active = self.active.opposite();
+            return;
+        }
+
+        // Ctrl+Down focuses the bottom Command Line bar (Double Commander behavior)
+        let ctrl_down_consumed = ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::CTRL, Key::ArrowDown)
+                || i.consume_key(egui::Modifiers::COMMAND, Key::ArrowDown)
+        });
+        if ctrl_down_consumed {
+            self.cmd_focus_requested = true;
+            return;
+        }
+
+        if ctx.wants_keyboard_input() {
             return;
         }
 
         let active = self.active;
         let (
-            tab,
             down,
             up,
             space,
@@ -963,9 +993,8 @@ impl FileRiftApp {
         ) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
-                i.key_pressed(Key::Tab),
-                i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::ArrowUp),
+                !ctrl && i.key_pressed(Key::ArrowDown),
+                !ctrl && i.key_pressed(Key::ArrowUp),
                 i.key_pressed(Key::Space) || i.key_pressed(Key::Insert),
                 ctrl && i.key_pressed(Key::A),
                 i.key_pressed(Key::Escape),
@@ -1006,9 +1035,6 @@ impl FileRiftApp {
             )
         });
 
-        if tab {
-            self.active = self.active.opposite();
-        }
         if down {
             let pane = self.pane_mut(active);
             let len = pane.visible_entries().len();
@@ -3007,9 +3033,16 @@ impl eframe::App for FileRiftApp {
                 let resp = ui.add_sized(
                     [(ui.available_width() - 108.0).max(120.0), 22.0],
                     egui::TextEdit::singleline(&mut self.cmd_input)
-                        .hint_text("Run shell command in active pane... (Enter)")
+                        .hint_text("Run shell command in active pane... (Ctrl+Down to focus, Enter to run)")
                         .font(egui::TextStyle::Monospace),
                 );
+                if self.cmd_focus_requested {
+                    resp.request_focus();
+                    self.cmd_focus_requested = false;
+                }
+                if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                    resp.surrender_focus();
+                }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     self.execute_command_line();
                 }
