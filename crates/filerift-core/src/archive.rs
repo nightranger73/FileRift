@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use bzip2::read::BzDecoder;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
@@ -55,6 +55,41 @@ struct RawEntry {
     is_dir: bool,
     size: u64,
     modified_iso: Option<String>,
+    modified_unix: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PlannedArchiveEntry {
+    pub internal_path: String,
+    pub dst: PathBuf,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_iso: Option<String>,
+    pub modified_unix: Option<i64>,
+}
+
+pub(crate) fn prepare_overwrite_target(dst: &Path) -> CoreResult<()> {
+    if let Ok(meta) = fs::symlink_metadata(dst) {
+        if meta.file_type().is_dir() {
+            fs::remove_dir_all(dst)?;
+        } else {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    perms.set_mode(perms.mode() | 0o200);
+                }
+                #[cfg(not(unix))]
+                {
+                    perms.set_readonly(false);
+                }
+                let _ = fs::set_permissions(dst, perms);
+            }
+            fs::remove_file(dst)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn detect_archive_format(path: &Path) -> Option<ArchiveFormat> {
@@ -186,21 +221,40 @@ fn read_zip_entries(archive_path: &Path) -> CoreResult<Vec<RawEntry>> {
         if norm.is_empty() {
             continue;
         }
-        let modified_iso = entry.last_modified().map(|dt| {
-            format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}",
-                dt.year(),
-                dt.month(),
-                dt.day(),
-                dt.hour(),
-                dt.minute()
-            )
-        });
+        let (modified_iso, modified_unix) = match entry.last_modified() {
+            Some(dt) => {
+                let iso = format!(
+                    "{:04}-{:02}-{:02} {:02}:{:02}",
+                    dt.year(),
+                    dt.month(),
+                    dt.day(),
+                    dt.hour(),
+                    dt.minute()
+                );
+                let unix = NaiveDate::from_ymd_opt(
+                    i32::from(dt.year()),
+                    u32::from(dt.month()),
+                    u32::from(dt.day()),
+                )
+                .and_then(|d| {
+                    d.and_hms_opt(
+                        u32::from(dt.hour()),
+                        u32::from(dt.minute()),
+                        u32::from(dt.second()),
+                    )
+                })
+                .and_then(|ndt| Local.from_local_datetime(&ndt).earliest())
+                .map(|ldt| ldt.timestamp());
+                (Some(iso), unix)
+            }
+            None => (None, None),
+        };
         out.push(RawEntry {
             path: norm,
             is_dir,
             size: entry.size(),
             modified_iso,
+            modified_unix,
         });
     }
     Ok(out)
@@ -223,17 +277,16 @@ fn read_tar_entries<R: Read>(reader: R) -> CoreResult<Vec<RawEntry>> {
         }
         let is_dir = entry.header().entry_type().is_dir();
         let size = entry.header().size().unwrap_or(0);
-        let modified_iso = entry
-            .header()
-            .mtime()
-            .ok()
-            .and_then(|secs| DateTime::<Utc>::from_timestamp(secs as i64, 0))
+        let modified_unix = entry.header().mtime().ok().map(|secs| secs as i64);
+        let modified_iso = modified_unix
+            .and_then(|secs| DateTime::<Utc>::from_timestamp(secs, 0))
             .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string());
         out.push(RawEntry {
             path: norm,
             is_dir,
             size,
             modified_iso,
+            modified_unix,
         });
     }
     Ok(out)
@@ -255,6 +308,7 @@ fn read_7z_entries(archive_path: &Path) -> CoreResult<Vec<RawEntry>> {
             is_dir: entry.is_directory(),
             size: entry.size(),
             modified_iso: None,
+            modified_unix: None,
         });
     }
     Ok(out)
@@ -309,11 +363,19 @@ fn parse_7z_slt_output(stdout: &str) -> Vec<RawEntry> {
         if let Some(p) = cur_path.take() {
             let norm = normalize_internal_path(&p);
             if !norm.is_empty() {
+                let iso = cur_mod.take();
+                let unix = iso.as_deref().and_then(|s| {
+                    NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M")
+                        .ok()
+                        .and_then(|ndt| Local.from_local_datetime(&ndt).earliest())
+                        .map(|ldt| ldt.timestamp())
+                });
                 out.push(RawEntry {
                     path: norm,
                     is_dir: *cur_is_dir,
                     size: *cur_size,
-                    modified_iso: cur_mod.take(),
+                    modified_iso: iso,
+                    modified_unix: unix,
                 });
             }
         }
@@ -384,6 +446,7 @@ fn parse_plain_archive_lines(stdout: &str) -> Vec<RawEntry> {
                 is_dir,
                 size: 0,
                 modified_iso: None,
+                modified_unix: None,
             })
         })
         .collect()
@@ -661,8 +724,10 @@ fn extract_zip(
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
+            prepare_overwrite_target(&target)?;
             let mut out = File::create(&target)?;
             bytes += io::copy(&mut entry, &mut out)?;
+            out.flush()?;
             processed += 1;
         }
     }
@@ -707,8 +772,10 @@ fn extract_tar<R: Read>(
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)?;
             }
+            prepare_overwrite_target(&target)?;
             let mut out = File::create(&target)?;
             bytes += io::copy(&mut entry, &mut out)?;
+            out.flush()?;
             processed += 1;
         }
     }
@@ -1107,6 +1174,168 @@ fn append_tar_recursive<W: Write>(
         *processed += 1;
     }
     Ok(())
+}
+
+pub(crate) fn plan_archive_extract_entries(
+    archive_path: &Path,
+    internal_paths: &[String],
+    dest_dir: &Path,
+) -> CoreResult<Vec<PlannedArchiveEntry>> {
+    if !dest_dir.is_dir() {
+        return Err(CoreError::NotADirectory(dest_dir.display().to_string()));
+    }
+    let selected: Vec<String> = internal_paths
+        .iter()
+        .map(|s| normalize_internal_path(s))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let raw_entries = read_all_raw_entries(archive_path)?;
+    let mut planned = Vec::new();
+    for raw in raw_entries {
+        let Some(rel_str) = matches_selection(&raw.path, &selected) else {
+            continue;
+        };
+        let Some(rel_path) = sanitize_relative_path(&rel_str) else {
+            continue;
+        };
+        planned.push(PlannedArchiveEntry {
+            internal_path: raw.path,
+            dst: dest_dir.join(rel_path),
+            is_dir: raw.is_dir,
+            size: raw.size,
+            modified_iso: raw.modified_iso,
+            modified_unix: raw.modified_unix,
+        });
+    }
+    Ok(planned)
+}
+
+pub(crate) fn extract_single_archive_entry(
+    archive_path: &Path,
+    internal_path: &str,
+    dst: &Path,
+) -> CoreResult<u64> {
+    let format = detect_archive_format(archive_path).ok_or_else(|| {
+        CoreError::Archive(format!("Unsupported archive: {}", archive_path.display()))
+    })?;
+    let target_norm = normalize_internal_path(internal_path);
+
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    match format {
+        ArchiveFormat::Zip => {
+            let mut zip = zip::ZipArchive::new(File::open(archive_path)?)
+                .map_err(|e| CoreError::Archive(e.to_string()))?;
+            for i in 0..zip.len() {
+                let mut entry = zip
+                    .by_index(i)
+                    .map_err(|e| CoreError::Archive(e.to_string()))?;
+                if !entry.is_dir() && normalize_internal_path(entry.name()) == target_norm {
+                    prepare_overwrite_target(dst)?;
+                    let mut out = File::create(dst)?;
+                    let written = io::copy(&mut entry, &mut out)?;
+                    out.flush()?;
+                    return Ok(written);
+                }
+            }
+            Err(CoreError::NotFound(target_norm))
+        }
+        ArchiveFormat::Tar => {
+            extract_single_tar_entry(File::open(archive_path)?, &target_norm, dst)
+        }
+        ArchiveFormat::TarGz => {
+            extract_single_tar_entry(GzDecoder::new(File::open(archive_path)?), &target_norm, dst)
+        }
+        ArchiveFormat::TarBz2 => {
+            extract_single_tar_entry(BzDecoder::new(File::open(archive_path)?), &target_norm, dst)
+        }
+        ArchiveFormat::TarXz => {
+            extract_single_tar_entry(XzDecoder::new(File::open(archive_path)?), &target_norm, dst)
+        }
+        ArchiveFormat::TarZst => {
+            let dec = zstd::stream::read::Decoder::new(File::open(archive_path)?)
+                .map_err(|e| CoreError::Archive(e.to_string()))?;
+            extract_single_tar_entry(dec, &target_norm, dst)
+        }
+        ArchiveFormat::SevenZ => {
+            let file = File::open(archive_path)?;
+            let len = file.metadata()?.len();
+            let mut reader =
+                sevenz_rust::SevenZReader::new(file, len, sevenz_rust::Password::empty())
+                    .map_err(|e| CoreError::Archive(e.to_string()))?;
+            let mut extracted: Option<u64> = None;
+            reader
+                .for_each_entries(|entry, data| {
+                    if !entry.is_directory() && normalize_internal_path(entry.name()) == target_norm
+                    {
+                        prepare_overwrite_target(dst)
+                            .map_err(|e| sevenz_rust::Error::Other(e.to_string().into()))?;
+                        let mut out = File::create(dst)?;
+                        let written = io::copy(data, &mut out)?;
+                        out.flush()?;
+                        extracted = Some(written);
+                        return Ok(false);
+                    }
+                    Ok(true)
+                })
+                .map_err(|e| CoreError::Archive(e.to_string()))?;
+            extracted.ok_or(CoreError::NotFound(target_norm))
+        }
+        ArchiveFormat::Rar => {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let tmp = std::env::temp_dir().join(format!("filerift_rar_single_{nanos}"));
+            fs::create_dir_all(&tmp)?;
+            let res = extract_rar(archive_path, std::slice::from_ref(&target_norm), &tmp, true);
+            let result = match res {
+                Ok(_) => {
+                    let extracted_path = sanitize_relative_path(&target_norm)
+                        .map(|rel| tmp.join(rel))
+                        .unwrap_or_else(|| tmp.join(&target_norm));
+                    if extracted_path.is_file() {
+                        prepare_overwrite_target(dst)?;
+                        let written = fs::copy(&extracted_path, dst)?;
+                        Ok(written)
+                    } else {
+                        Err(CoreError::NotFound(target_norm))
+                    }
+                }
+                Err(err) => Err(err),
+            };
+            let _ = fs::remove_dir_all(&tmp);
+            result
+        }
+    }
+}
+
+fn extract_single_tar_entry<R: Read>(reader: R, target_norm: &str, dst: &Path) -> CoreResult<u64> {
+    let mut archive = tar::Archive::new(reader);
+    for entry in archive
+        .entries()
+        .map_err(|e| CoreError::Archive(e.to_string()))?
+    {
+        let mut entry = entry.map_err(|e| CoreError::Archive(e.to_string()))?;
+        let raw_path = entry
+            .path()
+            .map_err(|e| CoreError::Archive(e.to_string()))?
+            .to_string_lossy()
+            .into_owned();
+        if !entry.header().entry_type().is_dir()
+            && normalize_internal_path(&raw_path) == target_norm
+        {
+            prepare_overwrite_target(dst)?;
+            let mut out = File::create(dst)?;
+            let written = io::copy(&mut entry, &mut out)?;
+            out.flush()?;
+            return Ok(written);
+        }
+    }
+    Err(CoreError::NotFound(target_norm.to_string()))
 }
 
 #[cfg(test)]
