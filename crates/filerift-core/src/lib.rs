@@ -11,6 +11,7 @@ pub mod ops;
 pub mod preview;
 pub mod search;
 pub mod tools;
+pub mod transfer;
 
 pub use archive::{
     ArchiveFormat, PackFormat, create_archive, detect_archive_format, extract_archive_entries,
@@ -37,4 +38,8 @@ pub use search::{SearchHit, SearchQuery, glob_match, run_search};
 pub use tools::{
     CaseTransform, MultiRenameConfig, RenamePreviewRow, apply_multi_rename, compare_directories,
     preview_multi_rename,
+};
+pub use transfer::{
+    ConflictPolicy, ConflictResolution, FileConflict, TransferJob, TransferKind, TransferStep,
+    TransferSummary,
 };
