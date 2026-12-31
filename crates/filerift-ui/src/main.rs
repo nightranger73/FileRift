@@ -16,6 +16,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("FileRift")
+            .with_app_id("filerift")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([880.0, 540.0]),
         ..Default::default()
