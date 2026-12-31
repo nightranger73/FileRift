@@ -8,7 +8,7 @@ url="https://github.com/nightranger73/FileRift"
 license=('GPL-3.0-or-later')
 depends=('libxkbcommon' 'wayland' 'libglvnd' 'libx11')
 makedepends=('cargo' 'git')
-options=('!lto')
+options=('!lto' '!debug')
 optdepends=(
   'poppler: print-ready PDF page rendering (pdftoppm/pdfinfo)'
   'ffmpeg: video frame preview and timeline scrubbing in Viewer/Quick Preview'
