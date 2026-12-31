@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           filerift
-Version:        %{?version}%{!?version:0.3.1}
+Version:        %{?version}%{!?version:0.3.5}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -27,7 +27,7 @@ Requires:       libwayland-client
 
 %description
 FileRift is a fast, cross-platform dual-pane file manager written in pure Rust
-with egui/eframe, inspired by Double Commander, with native archive support,
+with egui/winit, inspired by Double Commander, with native archive support,
 F3 Viewer, F4 Editor, and Ctrl+Q Quick Preview.
 
 %prep
@@ -49,6 +49,11 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Thu Dec 31 2026 nightranger73 - 0.3.5-1
+- Switch UI host loop to direct winit + glutin + egui_glow with physical Menu/ContextMenu key support
+- Make unified context menu (Menu key & right-click) fully keyboard-navigable (Up/Down, Home/End, Enter, Esc)
+- Add Shift+Up/Shift+Down file selection, Single Instance mode setting, and viewport-constrained wrapping for MD/HTML/Office previews with optional plain text Word Wrap
+
 * Thu Dec 31 2026 nightranger73 - 0.3.1-1
 - Restrict Tab exclusively to switching Left/Right panes and add Ctrl+Down to focus Command Line bar
 
