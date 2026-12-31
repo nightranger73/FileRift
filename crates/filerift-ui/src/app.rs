@@ -23,6 +23,7 @@ use crate::search_ui::{SearchAction, SearchUiState};
 use crate::settings::{
     AppSettings, Bookmark, FontFamilyChoice, PaneColors, SessionState, ThemeChoice, apply_settings,
 };
+use crate::single_instance::SingleInstanceGuard;
 use crate::viewer::ViewerState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,10 +359,14 @@ pub struct FileRiftApp {
     modal: Option<ModalState>,
     modal_just_opened: bool,
     toast: Option<Toast>,
+    instance_guard: Option<SingleInstanceGuard>,
 }
 
 impl FileRiftApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        instance_guard: Option<SingleInstanceGuard>,
+    ) -> Self {
         let settings = AppSettings::load();
         let theme_source = apply_settings(&cc.egui_ctx, &settings);
         let start = default_start_dir();
@@ -411,6 +416,7 @@ impl FileRiftApp {
             modal: None,
             modal_just_opened: false,
             toast: None,
+            instance_guard,
         }
     }
 
@@ -2788,8 +2794,25 @@ impl FileRiftApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([440.0, 390.0])
+            .fixed_size([440.0, 440.0])
             .show(ctx, |ui| {
+                ui.strong("Behavior");
+                if ui
+                    .checkbox(
+                        &mut self.settings.single_instance,
+                        "Single instance only (focus existing window on relaunch)",
+                    )
+                    .changed()
+                {
+                    if self.settings.single_instance && self.instance_guard.is_none() {
+                        self.instance_guard = SingleInstanceGuard::try_acquire();
+                    } else if !self.settings.single_instance {
+                        self.instance_guard = None;
+                    }
+                    changed = true;
+                }
+
+                ui.separator();
                 ui.strong("Theme");
                 ui.horizontal(|ui| {
                     changed |= ui
@@ -3055,6 +3078,14 @@ impl FileRiftApp {
 
 impl eframe::App for FileRiftApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if let Some(guard) = &self.instance_guard {
+            if guard.take_raise_request() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            ctx.request_repaint_after(Duration::from_millis(350));
+        }
+
         self.handle_shortcuts(ctx);
 
         if let Some(toast) = &self.toast
