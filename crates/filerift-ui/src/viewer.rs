@@ -417,6 +417,11 @@ impl ViewerState {
                     .fill(bg)
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
+                        if use_paper {
+                            ui.visuals_mut().faint_bg_color = Color32::from_rgb(241, 245, 249);
+                            ui.visuals_mut().widgets.noninteractive.bg_stroke =
+                                Stroke::new(1.0_f32, Color32::from_rgb(203, 213, 225));
+                        }
                         egui::Grid::new((id_salt, "sheet_grid", self.active_sheet))
                             .striped(true)
                             .spacing([12.0, 4.0])
@@ -527,6 +532,7 @@ fn render_paper_sheet(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, Color32)) 
     let paper_bg = Color32::from_rgb(255, 255, 255);
     let ink = Color32::from_rgb(17, 24, 39);
     let border = Color32::from_rgb(203, 213, 225);
+    let stripe_bg = Color32::from_rgb(241, 245, 249);
 
     let max_page_w = ui.available_width().clamp(260.0, 780.0);
     ui.vertical_centered(|ui| {
@@ -538,6 +544,9 @@ fn render_paper_sheet(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, Color32)) 
             .inner_margin(Margin::symmetric(28, 24))
             .outer_margin(Margin::symmetric(6, 10))
             .show(ui, |ui| {
+                // Ensure striped tables and separators stay legible on white paper even in dark mode
+                ui.visuals_mut().faint_bg_color = stripe_bg;
+                ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
                 ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                     add_contents(ui, ink);
                 });
