@@ -1,3 +1,5 @@
+%global debug_package %{nil}
+
 Name:           filerift
 Version:        %{?version}%{!?version:0.2.4}
 Release:        1%{?dist}
