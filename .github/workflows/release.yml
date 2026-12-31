@@ -27,6 +27,7 @@ jobs:
             libxcursor-dev \
             libxrandr-dev \
             libxi-dev \
+            zsync \
             curl
           cargo install cargo-deb --locked
       - name: Build release binary and .deb package
@@ -45,7 +46,9 @@ jobs:
           chmod +x AppDir/AppRun
           curl -fSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir FileRift-x86_64.AppImage
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run \
+            -u "gh-releases-zsync|nightranger73|FileRift|latest|FileRift-*x86_64.AppImage.zsync" \
+            AppDir FileRift-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: linux-deb-appimage
@@ -53,6 +56,7 @@ jobs:
           path: |
             target/debian/*.deb
             FileRift-x86_64.AppImage
+            FileRift-x86_64.AppImage.zsync
 
   build-rpm-fedora:
     runs-on: ubuntu-latest
