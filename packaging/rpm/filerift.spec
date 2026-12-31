@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           filerift
-Version:        %{?version}%{!?version:0.3.0}
+Version:        %{?version}%{!?version:0.3.1}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -49,6 +49,9 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Thu Dec 31 2026 nightranger73 - 0.3.1-1
+- Restrict Tab exclusively to switching Left/Right panes and add Ctrl+Down to focus Command Line bar
+
 * Thu Dec 31 2026 nightranger73 - 0.3.0-1
 - Fix table row striping on white Paper Sheet in dark mode (MD, HTML, DOCX, ODT, spreadsheets, PDF)
 - Expose Wayland app_id and X11 WM_CLASS (filerift) with StartupWMClass desktop entry
