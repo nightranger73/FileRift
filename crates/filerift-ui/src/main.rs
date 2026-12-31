@@ -7,12 +7,25 @@ mod props_ui;
 mod rename_ui;
 mod search_ui;
 mod settings;
+mod single_instance;
 mod theme;
 mod viewer;
 
 use app::FileRiftApp;
+use settings::AppSettings;
+use single_instance::SingleInstanceGuard;
 
 fn main() -> eframe::Result<()> {
+    let initial_settings = AppSettings::load();
+    let instance_guard = if initial_settings.single_instance {
+        match SingleInstanceGuard::try_acquire() {
+            Some(guard) => Some(guard),
+            None => return Ok(()),
+        }
+    } else {
+        None
+    };
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("FileRift")
@@ -25,6 +38,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "FileRift",
         options,
-        Box::new(|cc| Ok(Box::new(FileRiftApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(FileRiftApp::new(cc, instance_guard)))),
     )
 }
