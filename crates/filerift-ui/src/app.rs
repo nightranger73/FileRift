@@ -358,6 +358,8 @@ pub struct FileRiftApp {
     theme_source: Option<String>,
     modal: Option<ModalState>,
     modal_just_opened: bool,
+    kbd_context_menu: Option<(PaneId, usize, egui::Pos2)>,
+    last_cursor_pos: Option<egui::Pos2>,
     toast: Option<Toast>,
     instance_guard: Option<SingleInstanceGuard>,
 }
@@ -415,6 +417,8 @@ impl FileRiftApp {
             theme_source,
             modal: None,
             modal_just_opened: false,
+            kbd_context_menu: None,
+            last_cursor_pos: None,
             toast: None,
             instance_guard,
         }
@@ -940,6 +944,12 @@ impl FileRiftApp {
         if self.modal.is_some() {
             return;
         }
+        if self.kbd_context_menu.is_some() {
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.kbd_context_menu = None;
+            }
+            return;
+        }
 
         let pane_focus = Self::pane_focus_id();
         let allowed_inputs = Self::allowed_text_input_ids();
@@ -995,6 +1005,8 @@ impl FileRiftApp {
         let (
             down,
             up,
+            shift_down,
+            shift_up,
             space,
             ctrl_a,
             esc,
@@ -1011,6 +1023,7 @@ impl FileRiftApp {
             alt_f7,
             f8,
             shift_f8,
+            shift_f10,
             ctrl_q,
             ctrl_h,
             ctrl_r,
@@ -1035,8 +1048,10 @@ impl FileRiftApp {
         ) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
-                !ctrl && i.key_pressed(Key::ArrowDown),
-                !ctrl && i.key_pressed(Key::ArrowUp),
+                !ctrl && !i.modifiers.shift && i.key_pressed(Key::ArrowDown),
+                !ctrl && !i.modifiers.shift && i.key_pressed(Key::ArrowUp),
+                !ctrl && i.modifiers.shift && i.key_pressed(Key::ArrowDown),
+                !ctrl && i.modifiers.shift && i.key_pressed(Key::ArrowUp),
                 i.key_pressed(Key::Space) || i.key_pressed(Key::Insert),
                 ctrl && i.key_pressed(Key::A),
                 i.key_pressed(Key::Escape),
@@ -1053,6 +1068,7 @@ impl FileRiftApp {
                 i.modifiers.alt && i.key_pressed(Key::F7),
                 !i.modifiers.shift && (i.key_pressed(Key::F8) || i.key_pressed(Key::Delete)),
                 i.modifiers.shift && (i.key_pressed(Key::F8) || i.key_pressed(Key::Delete)),
+                i.modifiers.shift && i.key_pressed(Key::F10),
                 ctrl && i.key_pressed(Key::Q),
                 ctrl && i.key_pressed(Key::H),
                 ctrl && i.key_pressed(Key::R),
@@ -1089,6 +1105,45 @@ impl FileRiftApp {
             let pane = self.pane_mut(active);
             pane.cursor = pane.cursor.saturating_sub(1);
             pane.scroll_to_cursor = true;
+        }
+        if shift_down {
+            let pane = self.pane_mut(active);
+            let len = pane.visible_entries().len();
+            if let Some(entry) = pane.cursor_entry().cloned() {
+                if !entry.is_parent {
+                    if pane.selected.contains(&entry.path) {
+                        pane.selected.remove(&entry.path);
+                    } else {
+                        pane.selected.insert(entry.path);
+                    }
+                }
+                if len > 0 {
+                    pane.cursor = (pane.cursor + 1).min(len - 1);
+                    pane.scroll_to_cursor = true;
+                }
+            }
+        }
+        if shift_up {
+            let pane = self.pane_mut(active);
+            if let Some(entry) = pane.cursor_entry().cloned() {
+                if !entry.is_parent {
+                    if pane.selected.contains(&entry.path) {
+                        pane.selected.remove(&entry.path);
+                    } else {
+                        pane.selected.insert(entry.path);
+                    }
+                }
+                pane.cursor = pane.cursor.saturating_sub(1);
+                pane.scroll_to_cursor = true;
+            }
+        }
+        if shift_f10 {
+            let idx = self.pane(active).cursor;
+            let pos = self
+                .last_cursor_pos
+                .unwrap_or_else(|| ctx.screen_rect().center());
+            self.kbd_context_menu = Some((active, idx, pos));
+            return;
         }
         if page_down {
             let pane = self.pane_mut(active);
@@ -1899,6 +1954,7 @@ impl FileRiftApp {
                     let mut ctx_action: Option<(usize, ContextAction)> = None;
                     let in_archive = self.pane(id).is_in_archive();
                     let want_scroll = self.pane(id).scroll_to_cursor;
+                    let mut active_cursor_pos: Option<egui::Pos2> = None;
 
                     ScrollArea::vertical()
                         .id_salt(("pane_scroll", id as u8))
@@ -1940,6 +1996,11 @@ impl FileRiftApp {
 
                                 let (row_rect, row_resp) =
                                     ui.allocate_exact_size(vec2(total_w, row_h), Sense::click());
+
+                                if is_active && is_cursor {
+                                    active_cursor_pos =
+                                        Some(egui::pos2(row_rect.left() + 32.0, row_rect.bottom()));
+                                }
 
                                 if is_cursor && want_scroll {
                                     row_resp.scroll_to_me(None);
@@ -2223,6 +2284,9 @@ impl FileRiftApp {
                             }
                         });
 
+                    if let Some(pos) = active_cursor_pos {
+                        self.last_cursor_pos = Some(pos);
+                    }
                     if want_scroll {
                         self.pane_mut(id).scroll_to_cursor = false;
                     }
@@ -3054,6 +3118,131 @@ impl FileRiftApp {
         }
     }
 
+    fn apply_context_action(
+        &mut self,
+        ctx: &Context,
+        id: PaneId,
+        idx: usize,
+        action: ContextAction,
+    ) {
+        self.active = id;
+        self.pane_mut(id).cursor = idx;
+        match action {
+            ContextAction::Open => self.activate_cursor(id),
+            ContextAction::OpenSystem(p) => {
+                if let Err(err) = open_with_system(std::path::Path::new(&p)) {
+                    self.set_toast(format!("Could not open file: {err}"), true);
+                }
+            }
+            ContextAction::View => self.open_f3_viewer(ctx),
+            ContextAction::Edit => self.open_f4_editor(),
+            ContextAction::Copy => self.open_copy_modal(),
+            ContextAction::Move => self.open_move_modal(),
+            ContextAction::Rename => self.open_rename_modal(),
+            ContextAction::Pack => self.open_pack_modal(),
+            ContextAction::CopyPath(p) => {
+                ctx.copy_text(p);
+                self.set_toast("Path copied to clipboard.", false);
+            }
+            ContextAction::NewFile => self.open_new_file_modal(),
+            ContextAction::NewFolder => self.open_mkdir_modal(),
+            ContextAction::Trash => self.open_delete_modal(false),
+            ContextAction::DeletePermanent => self.open_delete_modal(true),
+            ContextAction::Properties => self.open_properties(),
+        }
+    }
+
+    fn render_kbd_context_menu(&mut self, ctx: &Context) {
+        let Some((id, idx, pos)) = self.kbd_context_menu else {
+            return;
+        };
+        let entry_opt = self
+            .pane(id)
+            .visible_entries()
+            .into_iter()
+            .nth(idx)
+            .cloned();
+        let Some(entry) = entry_opt else {
+            self.kbd_context_menu = None;
+            return;
+        };
+        let in_archive = self.pane(id).is_in_archive();
+        let mut chosen: Option<ContextAction> = None;
+
+        let resp = egui::Area::new("kbd_context_menu".into())
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .constrain(true)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(190.0);
+                    if !entry.is_parent {
+                        if ui.button("Open").clicked() {
+                            chosen = Some(ContextAction::Open);
+                        }
+                        if !in_archive && !entry.is_dir {
+                            if ui.button("Open with System App").clicked() {
+                                chosen = Some(ContextAction::OpenSystem(entry.path.clone()));
+                            }
+                            if ui.button("View (F3)").clicked() {
+                                chosen = Some(ContextAction::View);
+                            }
+                            if ui.button("Edit (F4)").clicked() {
+                                chosen = Some(ContextAction::Edit);
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Copy / Extract (F5)").clicked() {
+                            chosen = Some(ContextAction::Copy);
+                        }
+                        if !in_archive {
+                            if ui.button("Move (F6)").clicked() {
+                                chosen = Some(ContextAction::Move);
+                            }
+                            if ui.button("Rename (Shift+F6)").clicked() {
+                                chosen = Some(ContextAction::Rename);
+                            }
+                            if ui.button("Pack Archive... (Alt+F5)").clicked() {
+                                chosen = Some(ContextAction::Pack);
+                            }
+                        }
+                        if ui.button("Copy Full Path").clicked() {
+                            chosen = Some(ContextAction::CopyPath(entry.path.clone()));
+                        }
+                        ui.separator();
+                    }
+                    if !in_archive {
+                        if ui.button("New File... (Shift+F4)").clicked() {
+                            chosen = Some(ContextAction::NewFile);
+                        }
+                        if ui.button("New Folder... (F7)").clicked() {
+                            chosen = Some(ContextAction::NewFolder);
+                        }
+                        if !entry.is_parent {
+                            ui.separator();
+                            if ui.button("Move to Trash (F8)").clicked() {
+                                chosen = Some(ContextAction::Trash);
+                            }
+                            if ui.button("Delete Permanently (Shift+F8)").clicked() {
+                                chosen = Some(ContextAction::DeletePermanent);
+                            }
+                            ui.separator();
+                            if ui.button("Properties... (Alt+Enter)").clicked() {
+                                chosen = Some(ContextAction::Properties);
+                            }
+                        }
+                    }
+                });
+            });
+
+        if let Some(action) = chosen {
+            self.kbd_context_menu = None;
+            self.apply_context_action(ctx, id, idx, action);
+        } else if resp.response.clicked_elsewhere() {
+            self.kbd_context_menu = None;
+        }
+    }
+
     fn render_about_window(&mut self, ctx: &Context) {
         if !self.about_open {
             return;
@@ -3246,6 +3435,7 @@ impl eframe::App for FileRiftApp {
         self.render_settings_window(ctx);
         self.render_hotlist_window(ctx);
         self.render_about_window(ctx);
+        self.render_kbd_context_menu(ctx);
         self.render_modal(ctx);
 
         if let Some(toast) = &self.toast {
