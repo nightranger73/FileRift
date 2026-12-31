@@ -18,8 +18,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "0.31"
+egui-winit = { version = "0.31", default-features = false, features = ["arboard", "clipboard", "links", "wayland", "x11"] }
+egui_glow = { version = "0.31", default-features = false }
+glow = "0.16"
+glutin = "0.32"
+glutin-winit = "0.5"
+raw-window-handle = "0.6"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita", "x11"] }
 zip = { version = "2", default-features = false, features = ["deflate", "bzip2", "zstd", "time"] }
 tar = "0.4"
 flate2 = "1"
