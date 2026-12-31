@@ -243,9 +243,13 @@ impl PaneTabs {
 
     fn new_tab(&mut self, show_hidden: bool) {
         let cur_path = self.active().path.clone();
-        let mut tab = PaneState::new(PathBuf::from(&cur_path));
-        tab.path = cur_path.clone();
-        tab.path_input = cur_path;
+        self.new_tab_at(cur_path, show_hidden);
+    }
+
+    fn new_tab_at(&mut self, target_path: String, show_hidden: bool) {
+        let mut tab = PaneState::new(PathBuf::from(&target_path));
+        tab.path = target_path.clone();
+        tab.path_input = target_path;
         let _ = tab.reload(show_hidden, false);
         self.tabs.push(tab);
         self.active_tab = self.tabs.len() - 1;
@@ -1089,6 +1093,36 @@ impl FileRiftApp {
             return;
         }
 
+        // Ctrl+Up opens a new tab in the active pane (into highlighted folder/archive, or current dir)
+        let ctrl_up_consumed = ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::CTRL, Key::ArrowUp)
+                || i.consume_key(egui::Modifiers::COMMAND, Key::ArrowUp)
+        });
+        if ctrl_up_consumed {
+            let active = self.active;
+            let hidden = self.show_hidden;
+            let target_path = self.pane(active).cursor_entry().and_then(|entry| {
+                if entry.is_parent {
+                    None
+                } else if entry.is_dir {
+                    Some(entry.path.clone())
+                } else if !self.pane(active).is_in_archive()
+                    && is_supported_archive(std::path::Path::new(&entry.path))
+                {
+                    Some(format_archive_path(std::path::Path::new(&entry.path), ""))
+                } else {
+                    None
+                }
+            });
+            if let Some(path) = target_path {
+                self.tabs_mut(active).new_tab_at(path, hidden);
+            } else {
+                self.tabs_mut(active).new_tab(hidden);
+            }
+            self.save_session();
+            return;
+        }
+
         let active = self.active;
         let (
             down,
@@ -1513,7 +1547,7 @@ impl FileRiftApp {
             });
 
             ui.menu_button("Tabs", |ui| {
-                if ui.button("New Tab (Ctrl+T)").clicked() {
+                if ui.button("New Tab (Ctrl+T / Ctrl+Up)").clicked() {
                     ui.close_menu();
                     let hidden = self.show_hidden;
                     self.tabs_mut(self.active).new_tab(hidden);
