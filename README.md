@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.3.0`)
+## Current Features (`v0.3.1`)
 
 - **Dual-pane keyboard-first UI with multi-tabs**: independent sortable panes (Name, Ext, Size, Modified), multiple tabs per pane (`Ctrl+T` / `Ctrl+W` / `Ctrl+PgDn`), menu bar (`File`, `View`, `Tabs`, `Settings`, `Help`), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Persistent Preferences (`Ctrl+,`)**: customize panel colors (or sync from active Qt6/system theme), UI/monospace font sizes, file list font family, and icon size (`12–26 px`), saved automatically to `~/.config/filerift/settings.json`.
@@ -67,6 +67,7 @@ A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egu
 | `Alt+Enter` | Open File/Folder Properties, POSIX `chmod` editor, and SHA-256/MD5 checksums |
 | `Alt+Shift+Enter` | Calculate recursive sizes of all folders in active pane |
 | `F9` | Open system terminal in active pane directory |
+| `Ctrl+Down` | Focus the bottom Command Line bar |
 | `Ctrl+,` | Open Preferences / Settings window |
 | `Ctrl+D` | Open Directory Hotlist / Bookmarks |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward in tab history |
