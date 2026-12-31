@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           filerift
-Version:        %{?version}%{!?version:0.2.4}
+Version:        %{?version}%{!?version:0.2.5}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -49,6 +49,10 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Thu Dec 31 2026 nightranger73 - 0.2.5-1
+- Auto-scroll file list to keep keyboard cursor visible and add PageUp/PageDown/Home/End navigation
+- Disable debuginfo/debugsource RPMs and add AppImage zsync update metadata
+
 * Wed Dec 30 2026 nightranger73 - 0.2.4-1
 - Add Properties & chmod editor (Alt+Enter), folder size calculation (Alt+Shift+Enter), SHA256/MD5 checksums, Command Line bar, and Open Terminal (F9)
 
