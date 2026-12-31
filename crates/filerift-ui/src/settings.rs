@@ -139,6 +139,7 @@ pub struct AppSettings {
     pub list_font: FontFamilyChoice,
     pub icon_size: f32,
     pub show_hidden: bool,
+    pub single_instance: bool,
     pub bookmarks: Vec<Bookmark>,
 }
 
@@ -153,6 +154,7 @@ impl Default for AppSettings {
             list_font: FontFamilyChoice::Proportional,
             icon_size: 14.0,
             show_hidden: false,
+            single_instance: false,
             bookmarks: Vec::new(),
         }
     }
