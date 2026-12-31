@@ -1,5 +1,5 @@
 !ifndef VERSION
-  !define VERSION "0.3.1"
+  !define VERSION "0.3.5"
 !endif
 
 Name "FileRift ${VERSION}"
