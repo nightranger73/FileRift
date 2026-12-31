@@ -60,18 +60,16 @@ jobs:
       image: fedora:41
     steps:
       - uses: actions/checkout@v4
-      - name: Install Fedora build dependencies
-        run: |
-          dnf install -y \
-            rpm-build rpmdevtools gcc pkgconfig curl git \
-            libxkbcommon-devel wayland-devel mesa-libGL-devel libX11-devel
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
       - name: Build Fedora RPM
         run: |
+          dnf install -y \
+            rpm-build rpmdevtools gcc pkgconfig curl tar gzip \
+            libxkbcommon-devel wayland-devel mesa-libGL-devel libX11-devel
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          export PATH="$HOME/.cargo/bin:$PATH"
           VERSION=$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)
           mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          git archive --format=tar.gz --prefix="filerift-${VERSION}/" -o ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz HEAD
+          tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
           rpmbuild -bb packaging/rpm/filerift.spec --define "version ${VERSION}" --define "dist .fc41"
       - uses: actions/upload-artifact@v4
         with:
@@ -85,19 +83,15 @@ jobs:
       image: opensuse/tumbleweed
     steps:
       - uses: actions/checkout@v4
-      - name: Install openSUSE build dependencies
-        run: |
-          zypper --non-interactive refresh
-          zypper --non-interactive install \
-            rpm-build gcc pkg-config curl git tar gzip \
-            libxkbcommon-devel wayland-devel Mesa-libGL-devel libX11-devel
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
       - name: Build openSUSE RPM
         run: |
+          zypper --non-interactive refresh
+          zypper --non-interactive install --no-recommends \
+            rpm-build gcc pkg-config curl tar gzip cargo rust \
+            libxkbcommon-devel wayland-devel Mesa-libGL-devel libX11-devel
           VERSION=$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)
           mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          git archive --format=tar.gz --prefix="filerift-${VERSION}/" -o ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz HEAD
+          tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
           rpmbuild -bb packaging/rpm/filerift.spec --define "version ${VERSION}" --define "dist .suse"
       - uses: actions/upload-artifact@v4
         with:
@@ -117,7 +111,11 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          makensis /DVERSION=$version packaging/windows/filerift.nsi
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          & $makensis "/DVERSION=$version" packaging/windows/filerift.nsi
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
@@ -135,11 +133,18 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             base-devel git rust libxkbcommon wayland libglvnd libx11
+          if [ ! -d .git ]; then
+            git init
+            git config user.email "ci@filerift.local"
+            git config user.name "FileRift CI"
+            git add -A
+            git commit -m "ci snapshot"
+          fi
           useradd -m builder
           chown -R builder:builder .
       - name: Build Arch package via PKGBUILD
         run: |
-          su - builder -c "cd $PWD/packaging/arch && PKGDEST=$PWD/packaging/arch makepkg -sf --noconfirm"
+          su - builder -c "git config --global --add safe.directory '*' && cd $PWD/packaging/arch && PKGDEST=$PWD/packaging/arch makepkg -sf --noconfirm"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arch-pkg
