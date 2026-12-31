@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           filerift
-Version:        %{?version}%{!?version:0.2.5}
+Version:        %{?version}%{!?version:0.3.0}
 Release:        1%{?dist}
 Summary:        Dual-pane file manager in Rust inspired by Double Commander
 
@@ -49,6 +49,10 @@ install -Dm644 assets/filerift.png %{buildroot}%{_datadir}/icons/hicolor/256x256
 %{_datadir}/icons/hicolor/256x256/apps/filerift.png
 
 %changelog
+* Thu Dec 31 2026 nightranger73 - 0.3.0-1
+- Fix table row striping on white Paper Sheet in dark mode (MD, HTML, DOCX, ODT, spreadsheets, PDF)
+- Expose Wayland app_id and X11 WM_CLASS (filerift) with StartupWMClass desktop entry
+
 * Thu Dec 31 2026 nightranger73 - 0.2.5-1
 - Auto-scroll file list to keep keyboard cursor visible and add PageUp/PageDown/Home/End navigation
 - Disable debuginfo/debugsource RPMs and add AppImage zsync update metadata
