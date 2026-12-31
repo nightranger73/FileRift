@@ -70,7 +70,7 @@ jobs:
           VERSION=$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)
           mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
-          rpmbuild -bb packaging/rpm/filerift.spec --define "version ${VERSION}" --define "dist .fc41"
+          rpmbuild -bb packaging/rpm/filerift.spec --define "_topdir /root/rpmbuild" --define "version ${VERSION}" --define "dist .fc41"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm-fedora
@@ -92,7 +92,7 @@ jobs:
           VERSION=$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)
           mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
-          rpmbuild -bb packaging/rpm/filerift.spec --define "version ${VERSION}" --define "dist .suse"
+          rpmbuild -bb packaging/rpm/filerift.spec --define "_topdir /root/rpmbuild" --define "version ${VERSION}" --define "dist .suse"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm-opensuse
@@ -133,8 +133,9 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             base-devel git rust libxkbcommon wayland libglvnd libx11
+          git config --global --add safe.directory '*'
           if [ ! -d .git ]; then
-            git init
+            git init -b main
             git config user.email "ci@filerift.local"
             git config user.name "FileRift CI"
             git add -A
