@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align, Color32, Context, FontId, Key, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2,
+    Align, Color32, Context, EventFilter, FontId, Id, Key, Layout, RichText, ScrollArea, Sense,
+    Stroke, Ui, vec2,
 };
 use filerift_core::{
     DirectoryListing, FileEntry, MountPoint, PackFormat, ShellOutput, SortField, SortOrder,
@@ -886,6 +887,20 @@ impl FileRiftApp {
         }
     }
 
+    fn pane_focus_id() -> Id {
+        Id::new("filerift_pane_focus")
+    }
+
+    fn allowed_text_input_ids() -> [Id; 5] {
+        [
+            Id::new("path_input_left"),
+            Id::new("path_input_right"),
+            Id::new("filter_input_left"),
+            Id::new("filter_input_right"),
+            Id::new("cmd_line_input"),
+        ]
+    }
+
     fn handle_shortcuts(&mut self, ctx: &Context) {
         if self.f4_editor.open
             || self.search_ui.open
@@ -920,18 +935,37 @@ impl FileRiftApp {
             return;
         }
 
-        // Tab MUST always switch strictly between Left and Right panes (never cycle widget focus)
+        let pane_focus = Self::pane_focus_id();
+        let allowed_inputs = Self::allowed_text_input_ids();
+        let pane_lock = EventFilter {
+            tab: true,
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: false,
+        };
+
+        // Never let toolbar buttons, tabs, mounts, or headers hold keyboard focus.
+        // Only the 5 explicit text inputs or our file-pane focus anchor may hold focus.
+        ctx.memory_mut(|m| {
+            let keep_text_focus = m.focused().is_some_and(|id| allowed_inputs.contains(&id));
+            if !keep_text_focus {
+                m.request_focus(pane_focus);
+                m.set_focus_lock_filter(pane_focus, pane_lock);
+            }
+        });
+
+        // Tab MUST always switch strictly between Left and Right file panes
         let tab_consumed = ctx.input_mut(|i| {
             i.consume_key(egui::Modifiers::NONE, Key::Tab)
                 || i.consume_key(egui::Modifiers::SHIFT, Key::Tab)
         });
         if tab_consumed {
-            ctx.memory_mut(|m| {
-                if let Some(focused) = m.focused() {
-                    m.surrender_focus(focused);
-                }
-            });
             self.active = self.active.opposite();
+            self.pane_mut(self.active).scroll_to_cursor = true;
+            ctx.memory_mut(|m| {
+                m.request_focus(pane_focus);
+                m.set_focus_lock_filter(pane_focus, pane_lock);
+            });
             return;
         }
 
@@ -945,7 +979,9 @@ impl FileRiftApp {
             return;
         }
 
-        if ctx.wants_keyboard_input() {
+        let text_input_focused =
+            ctx.memory(|m| m.focused().is_some_and(|id| allowed_inputs.contains(&id)));
+        if text_input_focused {
             return;
         }
 
@@ -1690,9 +1726,14 @@ impl FileRiftApp {
                             want_fwd = true;
                         }
                         let pane = self.pane_mut(id);
+                        let path_id = match id {
+                            PaneId::Left => Id::new("path_input_left"),
+                            PaneId::Right => Id::new("path_input_right"),
+                        };
                         let resp = ui.add_sized(
                             [ui.available_width(), 24.0],
                             egui::TextEdit::singleline(&mut pane.path_input)
+                                .id(path_id)
                                 .font(egui::TextStyle::Monospace),
                         );
                         if resp.gained_focus() {
@@ -1726,9 +1767,14 @@ impl FileRiftApp {
                         ui.horizontal(|ui| {
                             ui.small("Filter:");
                             let pane = self.pane_mut(id);
+                            let filter_id = match id {
+                                PaneId::Left => Id::new("filter_input_left"),
+                                PaneId::Right => Id::new("filter_input_right"),
+                            };
                             let resp = ui.add_sized(
                                 [(ui.available_width() - 32.0).max(80.0), 20.0],
                                 egui::TextEdit::singleline(&mut pane.filter)
+                                    .id(filter_id)
                                     .hint_text("type to filter... (Esc to close)")
                                     .font(egui::TextStyle::Monospace),
                             );
@@ -3033,6 +3079,7 @@ impl eframe::App for FileRiftApp {
                 let resp = ui.add_sized(
                     [(ui.available_width() - 108.0).max(120.0), 22.0],
                     egui::TextEdit::singleline(&mut self.cmd_input)
+                        .id(Id::new("cmd_line_input"))
                         .hint_text("Run shell command in active pane... (Ctrl+Down to focus, Enter to run)")
                         .font(egui::TextStyle::Monospace),
                 );
@@ -3042,9 +3089,11 @@ impl eframe::App for FileRiftApp {
                 }
                 if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                     resp.surrender_focus();
+                    ctx.memory_mut(|m| m.request_focus(Self::pane_focus_id()));
                 }
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     self.execute_command_line();
+                    ctx.memory_mut(|m| m.request_focus(Self::pane_focus_id()));
                 }
                 if ui
                     .small_button("F9 Terminal")
@@ -3061,6 +3110,12 @@ impl eframe::App for FileRiftApp {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
+            // Keep our file-pane focus anchor alive in egui's used_ids every frame
+            let _ = ui.interact(
+                egui::Rect::NOTHING,
+                Self::pane_focus_id(),
+                Sense::focusable_noninteractive(),
+            );
             let gap = 6.0;
             let pane_w = ((ui.available_width() - gap) * 0.5).max(180.0);
             ui.horizontal_top(|ui| {
