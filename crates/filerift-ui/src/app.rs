@@ -310,6 +310,7 @@ enum ModalState {
     },
 }
 
+#[derive(Clone)]
 enum ContextAction {
     Open,
     OpenSystem(String),
@@ -325,6 +326,22 @@ enum ContextAction {
     Trash,
     DeletePermanent,
     Properties,
+}
+
+#[derive(Clone, Copy)]
+struct ContextMenuState {
+    pane: PaneId,
+    row_idx: usize,
+    pos: egui::Pos2,
+    selected_item: usize,
+}
+
+enum ContextMenuItem {
+    Separator,
+    Action {
+        label: &'static str,
+        action: ContextAction,
+    },
 }
 
 struct Toast {
@@ -358,7 +375,7 @@ pub struct FileRiftApp {
     theme_source: Option<String>,
     modal: Option<ModalState>,
     modal_just_opened: bool,
-    kbd_context_menu: Option<(PaneId, usize, egui::Pos2)>,
+    kbd_context_menu: Option<ContextMenuState>,
     context_menu_just_opened: bool,
     last_cursor_pos: Option<egui::Pos2>,
     toast: Option<Toast>,
@@ -460,7 +477,12 @@ impl FileRiftApp {
         let pos = self
             .last_cursor_pos
             .unwrap_or_else(|| ctx.screen_rect().center());
-        self.kbd_context_menu = Some((active, idx, pos));
+        self.kbd_context_menu = Some(ContextMenuState {
+            pane: active,
+            row_idx: idx,
+            pos,
+            selected_item: 0,
+        });
         self.context_menu_just_opened = true;
     }
 
@@ -985,9 +1007,17 @@ impl FileRiftApp {
             return;
         }
         if self.kbd_context_menu.is_some() {
-            if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                self.kbd_context_menu = None;
-            }
+            let pane_focus = Self::pane_focus_id();
+            let menu_lock = EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            };
+            ctx.memory_mut(|m| {
+                m.request_focus(pane_focus);
+                m.set_focus_lock_filter(pane_focus, menu_lock);
+            });
             return;
         }
 
@@ -2250,7 +2280,12 @@ impl FileRiftApp {
                     if let Some((idx, click_pos)) = right_clicked_row {
                         self.active = id;
                         self.pane_mut(id).cursor = idx;
-                        self.kbd_context_menu = Some((id, idx, click_pos));
+                        self.kbd_context_menu = Some(ContextMenuState {
+                            pane: id,
+                            row_idx: idx,
+                            pos: click_pos,
+                            selected_item: 0,
+                        });
                         self.context_menu_just_opened = true;
                     }
 
@@ -3085,82 +3120,205 @@ impl FileRiftApp {
     }
 
     fn render_kbd_context_menu(&mut self, ctx: &Context) {
-        let Some((id, idx, pos)) = self.kbd_context_menu else {
+        let Some(mut menu) = self.kbd_context_menu else {
             return;
         };
         let entry_opt = self
-            .pane(id)
+            .pane(menu.pane)
             .visible_entries()
             .into_iter()
-            .nth(idx)
+            .nth(menu.row_idx)
             .cloned();
         let Some(entry) = entry_opt else {
             self.kbd_context_menu = None;
             return;
         };
-        let in_archive = self.pane(id).is_in_archive();
+        let in_archive = self.pane(menu.pane).is_in_archive();
+
+        let mut items: Vec<ContextMenuItem> = Vec::new();
+        if !entry.is_parent {
+            items.push(ContextMenuItem::Action {
+                label: "Open",
+                action: ContextAction::Open,
+            });
+            if !in_archive && !entry.is_dir {
+                items.push(ContextMenuItem::Action {
+                    label: "Open with System App",
+                    action: ContextAction::OpenSystem(entry.path.clone()),
+                });
+                items.push(ContextMenuItem::Action {
+                    label: "View (F3)",
+                    action: ContextAction::View,
+                });
+                items.push(ContextMenuItem::Action {
+                    label: "Edit (F4)",
+                    action: ContextAction::Edit,
+                });
+            }
+            items.push(ContextMenuItem::Separator);
+            items.push(ContextMenuItem::Action {
+                label: "Copy / Extract (F5)",
+                action: ContextAction::Copy,
+            });
+            if !in_archive {
+                items.push(ContextMenuItem::Action {
+                    label: "Move (F6)",
+                    action: ContextAction::Move,
+                });
+                items.push(ContextMenuItem::Action {
+                    label: "Rename (Shift+F6)",
+                    action: ContextAction::Rename,
+                });
+                items.push(ContextMenuItem::Action {
+                    label: "Pack Archive... (Alt+F5)",
+                    action: ContextAction::Pack,
+                });
+            }
+            items.push(ContextMenuItem::Action {
+                label: "Copy Full Path",
+                action: ContextAction::CopyPath(entry.path.clone()),
+            });
+            items.push(ContextMenuItem::Separator);
+        }
+        if !in_archive {
+            items.push(ContextMenuItem::Action {
+                label: "New File... (Shift+F4)",
+                action: ContextAction::NewFile,
+            });
+            items.push(ContextMenuItem::Action {
+                label: "New Folder... (F7)",
+                action: ContextAction::NewFolder,
+            });
+            if !entry.is_parent {
+                items.push(ContextMenuItem::Separator);
+                items.push(ContextMenuItem::Action {
+                    label: "Move to Trash (F8)",
+                    action: ContextAction::Trash,
+                });
+                items.push(ContextMenuItem::Action {
+                    label: "Delete Permanently (Shift+F8)",
+                    action: ContextAction::DeletePermanent,
+                });
+                items.push(ContextMenuItem::Separator);
+                items.push(ContextMenuItem::Action {
+                    label: "Properties... (Alt+Enter)",
+                    action: ContextAction::Properties,
+                });
+            }
+        }
+
+        let action_count = items
+            .iter()
+            .filter(|i| matches!(i, ContextMenuItem::Action { .. }))
+            .count();
+        if action_count == 0 {
+            self.kbd_context_menu = None;
+            return;
+        }
+        if menu.selected_item >= action_count {
+            menu.selected_item = action_count - 1;
+        }
+
+        let mut close_menu = false;
+        let mut activate_selected = false;
+        ctx.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, Key::Escape)
+                || i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft)
+            {
+                close_menu = true;
+            } else if i.consume_key(egui::Modifiers::NONE, Key::ArrowDown) {
+                menu.selected_item = (menu.selected_item + 1) % action_count;
+            } else if i.consume_key(egui::Modifiers::NONE, Key::ArrowUp) {
+                menu.selected_item = if menu.selected_item == 0 {
+                    action_count - 1
+                } else {
+                    menu.selected_item - 1
+                };
+            } else if i.consume_key(egui::Modifiers::NONE, Key::Home) {
+                menu.selected_item = 0;
+            } else if i.consume_key(egui::Modifiers::NONE, Key::End) {
+                menu.selected_item = action_count - 1;
+            } else if i.consume_key(egui::Modifiers::NONE, Key::Enter)
+                || i.consume_key(egui::Modifiers::NONE, Key::Space)
+            {
+                activate_selected = true;
+            } else {
+                let _ = i.consume_key(egui::Modifiers::NONE, Key::Tab);
+                let _ = i.consume_key(egui::Modifiers::SHIFT, Key::Tab);
+            }
+        });
+
+        if close_menu {
+            self.kbd_context_menu = None;
+            return;
+        }
+
         let mut chosen: Option<ContextAction> = None;
+        if activate_selected {
+            let mut action_idx = 0usize;
+            for item in &items {
+                if let ContextMenuItem::Action { action, .. } = item {
+                    if action_idx == menu.selected_item {
+                        chosen = Some(action.clone());
+                        break;
+                    }
+                    action_idx += 1;
+                }
+            }
+        }
 
         let resp = egui::Area::new("kbd_context_menu".into())
             .order(egui::Order::Foreground)
-            .fixed_pos(pos)
+            .fixed_pos(menu.pos)
             .constrain(true)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(190.0);
-                    if !entry.is_parent {
-                        if ui.button("Open").clicked() {
-                            chosen = Some(ContextAction::Open);
-                        }
-                        if !in_archive && !entry.is_dir {
-                            if ui.button("Open with System App").clicked() {
-                                chosen = Some(ContextAction::OpenSystem(entry.path.clone()));
+                    let menu_w = 215.0_f32;
+                    ui.set_min_width(menu_w);
+                    ui.spacing_mut().item_spacing.y = 2.0_f32;
+
+                    let mut action_idx = 0usize;
+                    for item in &items {
+                        match item {
+                            ContextMenuItem::Separator => {
+                                ui.separator();
                             }
-                            if ui.button("View (F3)").clicked() {
-                                chosen = Some(ContextAction::View);
-                            }
-                            if ui.button("Edit (F4)").clicked() {
-                                chosen = Some(ContextAction::Edit);
-                            }
-                        }
-                        ui.separator();
-                        if ui.button("Copy / Extract (F5)").clicked() {
-                            chosen = Some(ContextAction::Copy);
-                        }
-                        if !in_archive {
-                            if ui.button("Move (F6)").clicked() {
-                                chosen = Some(ContextAction::Move);
-                            }
-                            if ui.button("Rename (Shift+F6)").clicked() {
-                                chosen = Some(ContextAction::Rename);
-                            }
-                            if ui.button("Pack Archive... (Alt+F5)").clicked() {
-                                chosen = Some(ContextAction::Pack);
-                            }
-                        }
-                        if ui.button("Copy Full Path").clicked() {
-                            chosen = Some(ContextAction::CopyPath(entry.path.clone()));
-                        }
-                        ui.separator();
-                    }
-                    if !in_archive {
-                        if ui.button("New File... (Shift+F4)").clicked() {
-                            chosen = Some(ContextAction::NewFile);
-                        }
-                        if ui.button("New Folder... (F7)").clicked() {
-                            chosen = Some(ContextAction::NewFolder);
-                        }
-                        if !entry.is_parent {
-                            ui.separator();
-                            if ui.button("Move to Trash (F8)").clicked() {
-                                chosen = Some(ContextAction::Trash);
-                            }
-                            if ui.button("Delete Permanently (Shift+F8)").clicked() {
-                                chosen = Some(ContextAction::DeletePermanent);
-                            }
-                            ui.separator();
-                            if ui.button("Properties... (Alt+Enter)").clicked() {
-                                chosen = Some(ContextAction::Properties);
+                            ContextMenuItem::Action { label, action } => {
+                                let is_selected = action_idx == menu.selected_item;
+                                let (row_rect, row_resp) =
+                                    ui.allocate_exact_size(vec2(menu_w, 22.0_f32), Sense::click());
+
+                                if row_resp.hovered() {
+                                    menu.selected_item = action_idx;
+                                }
+
+                                let highlight = is_selected || row_resp.hovered();
+                                if highlight {
+                                    ui.painter().rect_filled(
+                                        row_rect,
+                                        3.0_f32,
+                                        ui.visuals().selection.bg_fill,
+                                    );
+                                }
+
+                                let text_color = if highlight {
+                                    ui.visuals().strong_text_color()
+                                } else {
+                                    ui.visuals().text_color()
+                                };
+
+                                ui.painter().text(
+                                    egui::pos2(row_rect.left() + 8.0_f32, row_rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    *label,
+                                    FontId::proportional(13.0_f32),
+                                    text_color,
+                                );
+
+                                if row_resp.clicked() {
+                                    chosen = Some(action.clone());
+                                }
+                                action_idx += 1;
                             }
                         }
                     }
@@ -3170,9 +3328,11 @@ impl FileRiftApp {
         let just_opened = std::mem::take(&mut self.context_menu_just_opened);
         if let Some(action) = chosen {
             self.kbd_context_menu = None;
-            self.apply_context_action(ctx, id, idx, action);
+            self.apply_context_action(ctx, menu.pane, menu.row_idx, action);
         } else if !just_opened && resp.response.clicked_elsewhere() {
             self.kbd_context_menu = None;
+        } else {
+            self.kbd_context_menu = Some(menu);
         }
     }
 
