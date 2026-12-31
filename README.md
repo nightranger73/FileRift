@@ -2,7 +2,7 @@
 
 A fast, cross-platform **dual-pane file manager** written in pure **Rust** (`egui` / `eframe`), inspired by [Double Commander](https://github.com/doublecmd/doublecmd).
 
-## Current Features (`v0.2.4`)
+## Current Features (`v0.2.5`)
 
 - **Dual-pane keyboard-first UI with multi-tabs**: independent sortable panes (Name, Ext, Size, Modified), multiple tabs per pane (`Ctrl+T` / `Ctrl+W` / `Ctrl+PgDn`), menu bar (`File`, `View`, `Tabs`, `Settings`, `Help`), mount/drive quick-bars, editable path bars, and Double Commander bottom function-key bar.
 - **Persistent Preferences (`Ctrl+,`)**: customize panel colors (or sync from active Qt6/system theme), UI/monospace font sizes, file list font family, and icon size (`12–26 px`), saved automatically to `~/.config/filerift/settings.json`.
