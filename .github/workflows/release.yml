@@ -68,14 +68,14 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           export PATH="$HOME/.cargo/bin:$PATH"
           VERSION=$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)
-          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
-          rpmbuild -bb packaging/rpm/filerift.spec --define "_topdir /root/rpmbuild" --define "version ${VERSION}" --define "dist .fc41"
+          mkdir -p /tmp/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf /tmp/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
+          rpmbuild -bb packaging/rpm/filerift.spec --define "_topdir /tmp/rpmbuild" --define "version ${VERSION}" --define "dist .fc41"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm-fedora
           retention-days: 7
-          path: /root/rpmbuild/RPMS/*/*.rpm
+          path: /tmp/rpmbuild/RPMS/*/*.rpm
 
   build-rpm-opensuse:
     runs-on: ubuntu-latest
@@ -90,14 +90,14 @@ jobs:
             rpm-build gcc pkg-config curl tar gzip cargo rust \
             libxkbcommon-devel wayland-devel Mesa-libGL-devel libX11-devel
           VERSION=$(grep '^version' Cargo.toml | head -n1 | cut -d'"' -f2)
-          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-          tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf ~/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
-          rpmbuild -bb packaging/rpm/filerift.spec --define "_topdir /root/rpmbuild" --define "version ${VERSION}" --define "dist .suse"
+          mkdir -p /tmp/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          tar --exclude=.git --exclude=target --transform="s,^\.,filerift-${VERSION}," -czf /tmp/rpmbuild/SOURCES/filerift-${VERSION}.tar.gz .
+          rpmbuild -bb packaging/rpm/filerift.spec --define "_topdir /tmp/rpmbuild" --define "version ${VERSION}" --define "dist .suse"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-rpm-opensuse
           retention-days: 7
-          path: /root/rpmbuild/RPMS/*/*.rpm
+          path: /tmp/rpmbuild/RPMS/*/*.rpm
 
   build-windows:
     runs-on: windows-latest
