@@ -53,6 +53,7 @@ struct PaneState {
     filter_open: bool,
     filter_focus: bool,
     dir_sizes: HashMap<String, u64>,
+    scroll_to_cursor: bool,
 }
 
 impl PaneState {
@@ -72,6 +73,7 @@ impl PaneState {
             filter_open: false,
             filter_focus: false,
             dir_sizes: HashMap::new(),
+            scroll_to_cursor: false,
         }
     }
 
@@ -954,6 +956,10 @@ impl FileRiftApp {
             alt_enter,
             alt_shift_enter,
             f9,
+            page_down,
+            page_up,
+            home_key,
+            end_key,
         ) = ctx.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
@@ -993,6 +999,10 @@ impl FileRiftApp {
                 i.modifiers.alt && !i.modifiers.shift && i.key_pressed(Key::Enter),
                 i.modifiers.alt && i.modifiers.shift && i.key_pressed(Key::Enter),
                 i.key_pressed(Key::F9),
+                !ctrl && i.key_pressed(Key::PageDown),
+                !ctrl && i.key_pressed(Key::PageUp),
+                !ctrl && i.key_pressed(Key::Home),
+                !ctrl && i.key_pressed(Key::End),
             )
         });
 
@@ -1004,11 +1014,39 @@ impl FileRiftApp {
             let len = pane.visible_entries().len();
             if len > 0 {
                 pane.cursor = (pane.cursor + 1).min(len - 1);
+                pane.scroll_to_cursor = true;
             }
         }
         if up {
             let pane = self.pane_mut(active);
             pane.cursor = pane.cursor.saturating_sub(1);
+            pane.scroll_to_cursor = true;
+        }
+        if page_down {
+            let pane = self.pane_mut(active);
+            let len = pane.visible_entries().len();
+            if len > 0 {
+                pane.cursor = (pane.cursor + 15).min(len - 1);
+                pane.scroll_to_cursor = true;
+            }
+        }
+        if page_up {
+            let pane = self.pane_mut(active);
+            pane.cursor = pane.cursor.saturating_sub(15);
+            pane.scroll_to_cursor = true;
+        }
+        if home_key {
+            let pane = self.pane_mut(active);
+            pane.cursor = 0;
+            pane.scroll_to_cursor = true;
+        }
+        if end_key {
+            let pane = self.pane_mut(active);
+            let len = pane.visible_entries().len();
+            if len > 0 {
+                pane.cursor = len - 1;
+                pane.scroll_to_cursor = true;
+            }
         }
         if space {
             let pane = self.pane_mut(active);
@@ -1023,6 +1061,7 @@ impl FileRiftApp {
                 }
                 if len > 0 {
                     pane.cursor = (pane.cursor + 1).min(len - 1);
+                    pane.scroll_to_cursor = true;
                 }
             }
         }
@@ -1781,6 +1820,7 @@ impl FileRiftApp {
                     let mut clicked_row: Option<(usize, bool, bool)> = None;
                     let mut ctx_action: Option<(usize, ContextAction)> = None;
                     let in_archive = self.pane(id).is_in_archive();
+                    let want_scroll = self.pane(id).scroll_to_cursor;
 
                     ScrollArea::vertical()
                         .id_salt(("pane_scroll", id as u8))
@@ -1822,6 +1862,10 @@ impl FileRiftApp {
 
                                 let (row_rect, row_resp) =
                                     ui.allocate_exact_size(vec2(total_w, row_h), Sense::click());
+
+                                if is_cursor && want_scroll {
+                                    row_resp.scroll_to_me(None);
+                                }
 
                                 if is_cursor {
                                     ui.painter().rect_filled(
@@ -2100,6 +2144,10 @@ impl FileRiftApp {
                                 });
                             }
                         });
+
+                    if want_scroll {
+                        self.pane_mut(id).scroll_to_cursor = false;
+                    }
 
                     if let Some((idx, action)) = ctx_action {
                         self.active = id;
@@ -3005,7 +3053,9 @@ impl eframe::App for FileRiftApp {
                     .iter()
                     .position(|e| e.path == file_path)
                 {
-                    self.pane_mut(active).cursor = pos;
+                    let pane = self.pane_mut(active);
+                    pane.cursor = pos;
+                    pane.scroll_to_cursor = true;
                 }
             }
             SearchAction::ViewFile(path) => {
