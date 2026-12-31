@@ -7,12 +7,12 @@ use egui::{
     Stroke, Ui, vec2,
 };
 use filerift_core::{
-    DirectoryListing, FileEntry, MountPoint, PackFormat, ShellOutput, SortField, SortOrder,
-    calculate_dir_size, compare_directories, copy_entries, create_archive, create_directory,
-    create_file, default_start_dir, delete_entries, extract_archive_entries, format_archive_path,
-    is_supported_archive, list_archive_directory, list_directory, list_mounts, move_entries,
-    open_terminal_in, open_with_system, rename_entry, run_shell_command, split_archive_path,
-    trash_entries,
+    ConflictResolution, DirectoryListing, FileConflict, FileEntry, MountPoint, PackFormat,
+    ShellOutput, SortField, SortOrder, TransferJob, TransferKind, TransferStep, TransferSummary,
+    calculate_dir_size, compare_directories, create_archive, create_directory, create_file,
+    default_start_dir, delete_entries, format_archive_path, is_supported_archive,
+    list_archive_directory, list_directory, list_mounts, open_terminal_in, open_with_system,
+    rename_entry, run_shell_command, split_archive_path, trash_entries,
 };
 
 use crate::editor::{EditorAction, EditorState};
@@ -272,13 +272,11 @@ enum ModalState {
     Copy {
         sources: Vec<PathBuf>,
         dest: String,
-        overwrite: bool,
     },
     Extract {
         archive_path: PathBuf,
         internal_paths: Vec<String>,
         dest: String,
-        overwrite: bool,
     },
     Pack {
         sources: Vec<PathBuf>,
@@ -289,7 +287,6 @@ enum ModalState {
     Move {
         sources: Vec<PathBuf>,
         dest: String,
-        overwrite: bool,
     },
     Rename {
         source: PathBuf,
@@ -308,6 +305,13 @@ enum ModalState {
         targets: Vec<FileEntry>,
         permanent: bool,
     },
+}
+
+struct ActiveTransfer {
+    job: TransferJob,
+    conflict: FileConflict,
+    selected_btn: usize,
+    just_opened: bool,
 }
 
 #[derive(Clone)]
@@ -375,6 +379,7 @@ pub struct FileRiftApp {
     theme_source: Option<String>,
     modal: Option<ModalState>,
     modal_just_opened: bool,
+    active_transfer: Option<ActiveTransfer>,
     kbd_context_menu: Option<ContextMenuState>,
     context_menu_just_opened: bool,
     last_cursor_pos: Option<egui::Pos2>,
@@ -434,6 +439,7 @@ impl FileRiftApp {
             theme_source,
             modal: None,
             modal_just_opened: false,
+            active_transfer: None,
             kbd_context_menu: None,
             context_menu_just_opened: false,
             last_cursor_pos: None,
@@ -463,6 +469,7 @@ impl FileRiftApp {
             || self.hotlist_open
             || self.f3_viewer_open
             || self.modal.is_some()
+            || self.active_transfer.is_some()
         {
             return;
         }
@@ -632,7 +639,6 @@ impl FileRiftApp {
                 archive_path,
                 internal_paths,
                 dest,
-                overwrite: false,
             });
             self.modal_just_opened = true;
             return;
@@ -646,7 +652,6 @@ impl FileRiftApp {
         self.modal = Some(ModalState::Copy {
             sources: targets.into_iter().map(|e| PathBuf::from(e.path)).collect(),
             dest,
-            overwrite: false,
         });
         self.modal_just_opened = true;
     }
@@ -699,7 +704,6 @@ impl FileRiftApp {
         self.modal = Some(ModalState::Move {
             sources: targets.into_iter().map(|e| PathBuf::from(e.path)).collect(),
             dest,
-            overwrite: false,
         });
         self.modal_just_opened = true;
     }
@@ -1004,6 +1008,20 @@ impl FileRiftApp {
             return;
         }
         if self.modal.is_some() {
+            return;
+        }
+        if self.active_transfer.is_some() {
+            let pane_focus = Self::pane_focus_id();
+            let lock = EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            };
+            ctx.memory_mut(|m| {
+                m.request_focus(pane_focus);
+                m.set_focus_lock_filter(pane_focus, lock);
+            });
             return;
         }
         if self.kbd_context_menu.is_some() {
@@ -2522,9 +2540,7 @@ impl FileRiftApp {
             .fixed_size([440.0, 150.0])
             .show(ctx, |ui| {
                 match &mut modal {
-                    ModalState::Copy {
-                        dest, overwrite, ..
-                    } => {
+                    ModalState::Copy { dest, .. } => {
                         ui.label("Copy to destination directory:");
                         let resp = ui.add_sized(
                             [ui.available_width(), 24.0],
@@ -2533,11 +2549,11 @@ impl FileRiftApp {
                         if self.modal_just_opened {
                             resp.request_focus();
                         }
-                        ui.checkbox(overwrite, "Overwrite existing files");
+                        ui.small(
+                            "If a destination file already exists, you will be prompted per file.",
+                        );
                     }
-                    ModalState::Extract {
-                        dest, overwrite, ..
-                    } => {
+                    ModalState::Extract { dest, .. } => {
                         ui.label("Extract to destination directory:");
                         let resp = ui.add_sized(
                             [ui.available_width(), 24.0],
@@ -2546,7 +2562,9 @@ impl FileRiftApp {
                         if self.modal_just_opened {
                             resp.request_focus();
                         }
-                        ui.checkbox(overwrite, "Overwrite existing files");
+                        ui.small(
+                            "If a destination file already exists, you will be prompted per file.",
+                        );
                     }
                     ModalState::Pack {
                         dest_dir,
@@ -2570,9 +2588,7 @@ impl FileRiftApp {
                             ui.radio_value(format, PackFormat::SevenZ, ".7z");
                         });
                     }
-                    ModalState::Move {
-                        dest, overwrite, ..
-                    } => {
+                    ModalState::Move { dest, .. } => {
                         ui.label("Move to destination directory:");
                         let resp = ui.add_sized(
                             [ui.available_width(), 24.0],
@@ -2581,7 +2597,9 @@ impl FileRiftApp {
                         if self.modal_just_opened {
                             resp.request_focus();
                         }
-                        ui.checkbox(overwrite, "Overwrite existing files");
+                        ui.small(
+                            "If a destination file already exists, you will be prompted per file.",
+                        );
                     }
                     ModalState::Rename {
                         original_name,
@@ -2657,48 +2675,22 @@ impl FileRiftApp {
 
         if confirm {
             match modal {
-                ModalState::Copy {
-                    sources,
-                    dest,
-                    overwrite,
-                } => match copy_entries(&sources, &PathBuf::from(dest.trim()), overwrite) {
-                    Ok(res) => {
-                        self.pane_mut(self.active).selected.clear();
-                        self.refresh_both(true);
-                        self.set_toast(
-                            format!(
-                                "Copied {} item(s) ({})",
-                                res.processed,
-                                format_bytes(res.bytes)
-                            ),
-                            false,
-                        );
+                ModalState::Copy { sources, dest } => {
+                    match TransferJob::plan_copy(&sources, &PathBuf::from(dest.trim())) {
+                        Ok(job) => self.start_transfer(job),
+                        Err(e) => self.set_toast(e.to_string(), true),
                     }
-                    Err(e) => self.set_toast(e.to_string(), true),
-                },
+                }
                 ModalState::Extract {
                     archive_path,
                     internal_paths,
                     dest,
-                    overwrite,
-                } => match extract_archive_entries(
+                } => match TransferJob::plan_extract(
                     &archive_path,
                     &internal_paths,
                     &PathBuf::from(dest.trim()),
-                    overwrite,
                 ) {
-                    Ok(res) => {
-                        self.pane_mut(self.active).selected.clear();
-                        self.refresh_both(true);
-                        self.set_toast(
-                            format!(
-                                "Extracted {} file(s) ({})",
-                                res.processed,
-                                format_bytes(res.bytes)
-                            ),
-                            false,
-                        );
-                    }
+                    Ok(job) => self.start_transfer(job),
                     Err(e) => self.set_toast(e.to_string(), true),
                 },
                 ModalState::Pack {
@@ -2730,18 +2722,12 @@ impl FileRiftApp {
                         }
                     }
                 }
-                ModalState::Move {
-                    sources,
-                    dest,
-                    overwrite,
-                } => match move_entries(&sources, &PathBuf::from(dest.trim()), overwrite) {
-                    Ok(res) => {
-                        self.pane_mut(self.active).selected.clear();
-                        self.refresh_both(true);
-                        self.set_toast(format!("Moved {} item(s)", res.processed), false);
+                ModalState::Move { sources, dest } => {
+                    match TransferJob::plan_move(&sources, &PathBuf::from(dest.trim())) {
+                        Ok(job) => self.start_transfer(job),
+                        Err(e) => self.set_toast(e.to_string(), true),
                     }
-                    Err(e) => self.set_toast(e.to_string(), true),
-                },
+                }
                 ModalState::Rename {
                     source,
                     original_name,
@@ -2811,6 +2797,172 @@ impl FileRiftApp {
             }
         } else if !close {
             self.modal = Some(modal);
+        }
+    }
+
+    fn start_transfer(&mut self, mut job: TransferJob) {
+        let step = job.step();
+        self.handle_transfer_step(job, step);
+    }
+
+    fn handle_transfer_step(&mut self, job: TransferJob, step: TransferStep) {
+        match step {
+            TransferStep::Conflict(conflict) => {
+                self.refresh_both(true);
+                self.active_transfer = Some(ActiveTransfer {
+                    job,
+                    conflict,
+                    selected_btn: 0,
+                    just_opened: true,
+                });
+            }
+            TransferStep::Finished(summary) => {
+                self.active_transfer = None;
+                self.pane_mut(self.active).selected.clear();
+                self.refresh_both(true);
+                self.set_toast(format_transfer_summary(&summary), false);
+            }
+            TransferStep::Error(err) => {
+                self.active_transfer = None;
+                self.refresh_both(true);
+                self.set_toast(err, true);
+            }
+        }
+    }
+
+    fn render_conflict_dialog(&mut self, ctx: &Context) {
+        let Some(mut transfer) = self.active_transfer.take() else {
+            return;
+        };
+
+        const CHOICES: [(&str, ConflictResolution); 6] = [
+            ("Overwrite (O)", ConflictResolution::Overwrite),
+            ("Overwrite All (A)", ConflictResolution::OverwriteAll),
+            ("Overwrite Older (U)", ConflictResolution::OverwriteOlder),
+            ("Skip (S)", ConflictResolution::Skip),
+            ("Skip All (K)", ConflictResolution::SkipAll),
+            ("Cancel (Esc)", ConflictResolution::Cancel),
+        ];
+
+        let mut chosen: Option<ConflictResolution> = None;
+        let just_opened = std::mem::take(&mut transfer.just_opened);
+
+        if !just_opened {
+            ctx.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+                    chosen = Some(ConflictResolution::Cancel);
+                } else if i.consume_key(egui::Modifiers::NONE, Key::ArrowRight)
+                    || i.consume_key(egui::Modifiers::NONE, Key::Tab)
+                    || i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)
+                {
+                    transfer.selected_btn = (transfer.selected_btn + 1) % CHOICES.len();
+                } else if i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft)
+                    || i.consume_key(egui::Modifiers::SHIFT, Key::Tab)
+                    || i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)
+                {
+                    transfer.selected_btn = if transfer.selected_btn == 0 {
+                        CHOICES.len() - 1
+                    } else {
+                        transfer.selected_btn - 1
+                    };
+                } else if i.consume_key(egui::Modifiers::NONE, Key::Enter)
+                    || i.consume_key(egui::Modifiers::NONE, Key::Space)
+                {
+                    chosen = Some(CHOICES[transfer.selected_btn].1);
+                } else if i.consume_key(egui::Modifiers::NONE, Key::O) {
+                    chosen = Some(ConflictResolution::Overwrite);
+                } else if i.consume_key(egui::Modifiers::NONE, Key::A) {
+                    chosen = Some(ConflictResolution::OverwriteAll);
+                } else if i.consume_key(egui::Modifiers::NONE, Key::U) {
+                    chosen = Some(ConflictResolution::OverwriteOlder);
+                } else if i.consume_key(egui::Modifiers::NONE, Key::S) {
+                    chosen = Some(ConflictResolution::Skip);
+                } else if i.consume_key(egui::Modifiers::NONE, Key::K) {
+                    chosen = Some(ConflictResolution::SkipAll);
+                }
+            });
+        }
+
+        let title = match transfer.job.kind() {
+            TransferKind::Copy => "File already exists — Copy",
+            TransferKind::Move => "File already exists — Move",
+            TransferKind::Extract => "File already exists — Extract",
+        };
+
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .fixed_size([540.0, 220.0])
+            .show(ctx, |ui| {
+                ui.strong("Target file already exists:");
+                ui.monospace(transfer.conflict.dest_path.display().to_string());
+                ui.add_space(6.0);
+
+                egui::Grid::new("conflict_compare_grid")
+                    .num_columns(3)
+                    .spacing([14.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.strong("");
+                        ui.strong("Size");
+                        ui.strong("Modified");
+                        ui.end_row();
+
+                        ui.label("Existing target:");
+                        ui.monospace(format_bytes(transfer.conflict.dst_size));
+                        ui.monospace(
+                            transfer
+                                .conflict
+                                .dst_modified_iso
+                                .as_deref()
+                                .unwrap_or("unknown"),
+                        );
+                        ui.end_row();
+
+                        ui.label("New source:");
+                        ui.monospace(format_bytes(transfer.conflict.src_size));
+                        ui.monospace(
+                            transfer
+                                .conflict
+                                .src_modified_iso
+                                .as_deref()
+                                .unwrap_or("unknown"),
+                        );
+                        ui.end_row();
+                    });
+
+                ui.add_space(4.0);
+                ui.small(format!("From: {}", transfer.conflict.source_label));
+                ui.separator();
+
+                ui.horizontal_wrapped(|ui| {
+                    for (idx, (label, resolution)) in CHOICES.iter().enumerate() {
+                        let selected = idx == transfer.selected_btn;
+                        let mut btn = egui::Button::new(*label);
+                        if selected {
+                            btn = btn
+                                .fill(ui.visuals().selection.bg_fill)
+                                .stroke(Stroke::new(1.5_f32, ui.visuals().selection.stroke.color));
+                        }
+                        let resp = ui.add(btn);
+                        if resp.hovered() {
+                            transfer.selected_btn = idx;
+                        }
+                        if resp.clicked() {
+                            chosen = Some(*resolution);
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.small("Use ←/→ or Tab + Enter, or shortcut keys: O, A, U, S, K, Esc.");
+            });
+
+        if let Some(resolution) = chosen {
+            let mut job = transfer.job;
+            let step = job.resolve_conflict(resolution);
+            self.handle_transfer_step(job, step);
+        } else {
+            self.active_transfer = Some(transfer);
         }
     }
     fn render_settings_window(&mut self, ctx: &Context) {
@@ -3527,6 +3679,7 @@ impl FileRiftApp {
         self.render_about_window(ctx);
         self.render_kbd_context_menu(ctx);
         self.render_modal(ctx);
+        self.render_conflict_dialog(ctx);
 
         if let Some(toast) = &self.toast {
             let color = if toast.is_error {
@@ -3548,6 +3701,31 @@ impl FileRiftApp {
     pub fn on_exit(&mut self) {
         self.save_session();
     }
+}
+
+/// Format a concise summary for a completed or cancelled transfer job.
+fn format_transfer_summary(s: &TransferSummary) -> String {
+    let verb = match s.kind {
+        TransferKind::Copy => "Copied",
+        TransferKind::Move => "Moved",
+        TransferKind::Extract => "Extracted",
+    };
+    let mut msg = if s.cancelled {
+        format!(
+            "Cancelled — {verb} {} file(s) ({})",
+            s.processed,
+            format_bytes(s.bytes)
+        )
+    } else {
+        format!("{verb} {} file(s) ({})", s.processed, format_bytes(s.bytes))
+    };
+    if s.overwritten > 0 {
+        msg.push_str(&format!(", {} overwritten", s.overwritten));
+    }
+    if s.skipped > 0 {
+        msg.push_str(&format!(", {} skipped", s.skipped));
+    }
+    msg
 }
 
 /// Compute exact column widths that strictly sum to `total_w` (never overflowing client width).
