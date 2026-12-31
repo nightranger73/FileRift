@@ -13,8 +13,14 @@ path = "src/main.rs"
 
 [dependencies]
 filerift-core = { path = "../filerift-core" }
-eframe.workspace = true
 egui.workspace = true
+egui-winit.workspace = true
+egui_glow.workspace = true
+glow.workspace = true
+glutin.workspace = true
+glutin-winit.workspace = true
+raw-window-handle.workspace = true
+winit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
