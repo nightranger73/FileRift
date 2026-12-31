@@ -359,18 +359,18 @@ pub struct FileRiftApp {
     modal: Option<ModalState>,
     modal_just_opened: bool,
     kbd_context_menu: Option<(PaneId, usize, egui::Pos2)>,
+    context_menu_just_opened: bool,
     last_cursor_pos: Option<egui::Pos2>,
     toast: Option<Toast>,
     instance_guard: Option<SingleInstanceGuard>,
+    should_close: bool,
+    want_raise: bool,
 }
 
 impl FileRiftApp {
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        instance_guard: Option<SingleInstanceGuard>,
-    ) -> Self {
+    pub fn new(ctx: &Context, instance_guard: Option<SingleInstanceGuard>) -> Self {
         let settings = AppSettings::load();
-        let theme_source = apply_settings(&cc.egui_ctx, &settings);
+        let theme_source = apply_settings(ctx, &settings);
         let start = default_start_dir();
         let mounts = list_mounts();
         let show_hidden = settings.show_hidden;
@@ -418,10 +418,50 @@ impl FileRiftApp {
             modal: None,
             modal_just_opened: false,
             kbd_context_menu: None,
+            context_menu_just_opened: false,
             last_cursor_pos: None,
             toast: None,
             instance_guard,
+            should_close: false,
+            want_raise: false,
         }
+    }
+
+    pub fn should_close(&self) -> bool {
+        self.should_close
+    }
+
+    pub fn take_raise_request(&mut self) -> bool {
+        std::mem::take(&mut self.want_raise)
+    }
+
+    pub fn trigger_context_menu(&mut self, ctx: &Context) {
+        if self.f4_editor.open
+            || self.search_ui.open
+            || self.rename_ui.open
+            || self.props_ui.open
+            || self.cmd_output.is_some()
+            || self.settings_open
+            || self.about_open
+            || self.hotlist_open
+            || self.f3_viewer_open
+            || self.modal.is_some()
+        {
+            return;
+        }
+        let allowed_inputs = Self::allowed_text_input_ids();
+        let text_input_focused =
+            ctx.memory(|m| m.focused().is_some_and(|id| allowed_inputs.contains(&id)));
+        if text_input_focused {
+            return;
+        }
+        let active = self.active;
+        let idx = self.pane(active).cursor;
+        let pos = self
+            .last_cursor_pos
+            .unwrap_or_else(|| ctx.screen_rect().center());
+        self.kbd_context_menu = Some((active, idx, pos));
+        self.context_menu_just_opened = true;
     }
 
     fn save_session(&self) {
@@ -1138,11 +1178,7 @@ impl FileRiftApp {
             }
         }
         if shift_f10 {
-            let idx = self.pane(active).cursor;
-            let pos = self
-                .last_cursor_pos
-                .unwrap_or_else(|| ctx.screen_rect().center());
-            self.kbd_context_menu = Some((active, idx, pos));
+            self.trigger_context_menu(ctx);
             return;
         }
         if page_down {
@@ -1381,7 +1417,7 @@ impl FileRiftApp {
                 ui.separator();
                 if ui.button("Quit").clicked() {
                     ui.close_menu();
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.should_close = true;
                 }
             });
 
@@ -1951,8 +1987,7 @@ impl FileRiftApp {
                     let status_height = 24.0;
                     let list_height = (ui.available_height() - status_height).max(80.0);
                     let mut clicked_row: Option<(usize, bool, bool)> = None;
-                    let mut ctx_action: Option<(usize, ContextAction)> = None;
-                    let in_archive = self.pane(id).is_in_archive();
+                    let mut right_clicked_row: Option<(usize, egui::Pos2)> = None;
                     let want_scroll = self.pane(id).scroll_to_cursor;
                     let mut active_cursor_pos: Option<egui::Pos2> = None;
 
@@ -2197,90 +2232,11 @@ impl FileRiftApp {
                                 }
 
                                 if row_resp.secondary_clicked() {
-                                    clicked_row = Some((idx, false, false));
+                                    let click_pos = ui
+                                        .input(|i| i.pointer.interact_pos())
+                                        .unwrap_or(row_rect.center());
+                                    right_clicked_row = Some((idx, click_pos));
                                 }
-
-                                row_resp.context_menu(|ui| {
-                                    if !entry.is_parent {
-                                        if ui.button("Open").clicked() {
-                                            ctx_action = Some((idx, ContextAction::Open));
-                                            ui.close_menu();
-                                        }
-                                        if !in_archive && !entry.is_dir {
-                                            if ui.button("Open with System App").clicked() {
-                                                ctx_action = Some((
-                                                    idx,
-                                                    ContextAction::OpenSystem(entry.path.clone()),
-                                                ));
-                                                ui.close_menu();
-                                            }
-                                            if ui.button("View (F3)").clicked() {
-                                                ctx_action = Some((idx, ContextAction::View));
-                                                ui.close_menu();
-                                            }
-                                            if ui.button("Edit (F4)").clicked() {
-                                                ctx_action = Some((idx, ContextAction::Edit));
-                                                ui.close_menu();
-                                            }
-                                        }
-                                        ui.separator();
-                                        if ui.button("Copy / Extract (F5)").clicked() {
-                                            ctx_action = Some((idx, ContextAction::Copy));
-                                            ui.close_menu();
-                                        }
-                                        if !in_archive {
-                                            if ui.button("Move (F6)").clicked() {
-                                                ctx_action = Some((idx, ContextAction::Move));
-                                                ui.close_menu();
-                                            }
-                                            if ui.button("Rename (Shift+F6)").clicked() {
-                                                ctx_action = Some((idx, ContextAction::Rename));
-                                                ui.close_menu();
-                                            }
-                                            if ui.button("Pack Archive... (Alt+F5)").clicked() {
-                                                ctx_action = Some((idx, ContextAction::Pack));
-                                                ui.close_menu();
-                                            }
-                                        }
-                                        if ui.button("Copy Full Path").clicked() {
-                                            ctx_action = Some((
-                                                idx,
-                                                ContextAction::CopyPath(entry.path.clone()),
-                                            ));
-                                            ui.close_menu();
-                                        }
-                                        ui.separator();
-                                    }
-
-                                    if !in_archive {
-                                        if ui.button("New File... (Shift+F4)").clicked() {
-                                            ctx_action = Some((idx, ContextAction::NewFile));
-                                            ui.close_menu();
-                                        }
-                                        if ui.button("New Folder... (F7)").clicked() {
-                                            ctx_action = Some((idx, ContextAction::NewFolder));
-                                            ui.close_menu();
-                                        }
-                                        if !entry.is_parent {
-                                            ui.separator();
-                                            if ui.button("Move to Trash (F8)").clicked() {
-                                                ctx_action = Some((idx, ContextAction::Trash));
-                                                ui.close_menu();
-                                            }
-                                            if ui.button("Delete Permanently (Shift+F8)").clicked()
-                                            {
-                                                ctx_action =
-                                                    Some((idx, ContextAction::DeletePermanent));
-                                                ui.close_menu();
-                                            }
-                                            ui.separator();
-                                            if ui.button("Properties... (Alt+Enter)").clicked() {
-                                                ctx_action = Some((idx, ContextAction::Properties));
-                                                ui.close_menu();
-                                            }
-                                        }
-                                    }
-                                });
                             }
                         });
 
@@ -2291,35 +2247,11 @@ impl FileRiftApp {
                         self.pane_mut(id).scroll_to_cursor = false;
                     }
 
-                    if let Some((idx, action)) = ctx_action {
+                    if let Some((idx, click_pos)) = right_clicked_row {
                         self.active = id;
                         self.pane_mut(id).cursor = idx;
-                        match action {
-                            ContextAction::Open => self.activate_cursor(id),
-                            ContextAction::OpenSystem(p) => {
-                                if let Err(err) = open_with_system(std::path::Path::new(&p)) {
-                                    self.set_toast(format!("Could not open file: {err}"), true);
-                                }
-                            }
-                            ContextAction::View => {
-                                let ctx = ui.ctx().clone();
-                                self.open_f3_viewer(&ctx);
-                            }
-                            ContextAction::Edit => self.open_f4_editor(),
-                            ContextAction::Copy => self.open_copy_modal(),
-                            ContextAction::Move => self.open_move_modal(),
-                            ContextAction::Rename => self.open_rename_modal(),
-                            ContextAction::Pack => self.open_pack_modal(),
-                            ContextAction::CopyPath(p) => {
-                                ui.ctx().copy_text(p);
-                                self.set_toast("Path copied to clipboard.", false);
-                            }
-                            ContextAction::NewFile => self.open_new_file_modal(),
-                            ContextAction::NewFolder => self.open_mkdir_modal(),
-                            ContextAction::Trash => self.open_delete_modal(false),
-                            ContextAction::DeletePermanent => self.open_delete_modal(true),
-                            ContextAction::Properties => self.open_properties(),
-                        }
+                        self.kbd_context_menu = Some((id, idx, click_pos));
+                        self.context_menu_just_opened = true;
                     }
 
                     if let Some((idx, is_double, ctrl)) = clicked_row {
@@ -3235,10 +3167,11 @@ impl FileRiftApp {
                 });
             });
 
+        let just_opened = std::mem::take(&mut self.context_menu_just_opened);
         if let Some(action) = chosen {
             self.kbd_context_menu = None;
             self.apply_context_action(ctx, id, idx, action);
-        } else if resp.response.clicked_elsewhere() {
+        } else if !just_opened && resp.response.clicked_elsewhere() {
             self.kbd_context_menu = None;
         }
     }
@@ -3255,7 +3188,7 @@ impl FileRiftApp {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.heading(format!("FileRift v{}", env!("CARGO_PKG_VERSION")));
-                ui.label("Dual-pane file manager written in pure Rust (egui / eframe).");
+                ui.label("Dual-pane file manager written in pure Rust (egui / winit).");
                 ui.small("Inspired by Double Commander — Licensed under GPL-3.0-or-later.");
                 if let Some(src) = &self.theme_source {
                     ui.small(format!("Detected theme palette: {src}"));
@@ -3263,14 +3196,11 @@ impl FileRiftApp {
             });
         self.about_open = open;
     }
-}
 
-impl eframe::App for FileRiftApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    pub fn update(&mut self, ctx: &Context) {
         if let Some(guard) = &self.instance_guard {
             if guard.take_raise_request() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.want_raise = true;
             }
             ctx.request_repaint_after(Duration::from_millis(350));
         }
@@ -3455,7 +3385,7 @@ impl eframe::App for FileRiftApp {
         }
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    pub fn on_exit(&mut self) {
         self.save_session();
     }
 }
